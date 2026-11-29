@@ -172,6 +172,7 @@ YouTube is checked with one direct call to the YouTube Data API (`videos.list`, 
 - `!ytmtest Artist - Title` (mods): what YouTube Music answers the bot's server for that song (songs, artist videos, fan uploads, the best match), to tell a missing song from a catalog that isn't answering.
 - `!genrelists`: how the last update of the [genre playlists on YouTube Music](#genre-playlists-on-youtube-music) went. `!genrelists run` (mods) runs one now.
 - `!social`: when the bot last started the site's social posting, or why it couldn't. `!social now` (mods) starts it now (see [social posting](#social-posting)).
+- `!weather 48909` or `!weather phoenix az` (the state spelled out works too, and so do cities abroad: `!weather london`, `!weather toronto, ontario`): the weather now, with any National Weather Service alerts there. Add `tomorrow`, `hourly` (the next half day) or `week` at either end (`!weather week 48909`, `!weather phoenix arizona tomorrow`), and `c` or `f` to change the units (°F in the US, °C elsewhere). On its own, `!weather` uses the last place you asked about. `!forecast` is the week, `!wx` the same as `!weather`. Forecasts come from Open-Meteo, places from its geocoding (ZIP codes it doesn't list from Zippopotam.us): no keys. Places and forecasts are cached for 10 minutes (`lib/weather.js`, `lib/places.js`).
 - `!ytmusic`: how the last sync of the bot's YOUTUBE MUSIC playlist went, or what it's doing now (see [the YOUTUBE MUSIC playlist](#the-youtube-music-playlist)). `!ytsync` (mods) runs one now.
 
 ## play history
