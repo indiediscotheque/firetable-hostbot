@@ -1490,12 +1490,8 @@ var songImports = imports.createImports({
   lookup: function(items, o) { return swapper().lookup(items, o); },
   verify: function(cids) { return youtubeProblems(cids); },
   scSearch: process.env.SOUNDCLOUD_SWAPS === "false" ? null : function(q) { return soundcloudSearch(q); },
-  // Spotify playlists (1.21): only with SPOTIFY_CLIENT_ID and SPOTIFY_CLIENT_SECRET in .env
-  spotify: spotify.createSpotify({
-    clientId: process.env.SPOTIFY_CLIENT_ID || "",
-    clientSecret: process.env.SPOTIFY_CLIENT_SECRET || "",
-    http: http
-  }),
+  // Spotify playlists (1.21), from their public embed pages: nothing to set up
+  spotify: spotify.createSpotify({ http: http }),
   log: console.log
 });
 var stagePub = stage.createStage({
