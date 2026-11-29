@@ -176,11 +176,11 @@ test("a Spotify playlist: its songs, name and owner go into the job, then each i
   await imp.runJob("eve", "s2");
   const no = db.get("importJobs/eve/s2");
   assert.equal(no.status, "failed");
-  assert.match(no.note, /private, or one of Spotify's own mixes/);
+  assert.match(no.note, /private, or it's gone/);
   assert.equal(no.items, undefined);
 });
 
-test("without working Spotify keys: a Spotify job fails with a note, and the site isn't offered Spotify", async () => {
+test("when the bot can't read Spotify: a Spotify job fails with a note, and the site isn't offered Spotify", async () => {
   const db = fakeDb(Object.assign(room(), { discover: { caps: { spotify: true } }, importJobs: { eve: { s3: { spotify: "6rqhFgbbKwnb9MLmUQDhG6", format: "ytm", status: "new", at: NOW } } } }));
   const d = deps(db);
   d.spotify = fakeSpotify({}, { configured: false });
@@ -190,7 +190,7 @@ test("without working Spotify keys: a Spotify job fails with a note, and the sit
   assert.match(db.get("importJobs/eve/s3/note"), /isn't working on the room's bot/);
   assert.equal(await imp.publishCaps(), false);
   assert.equal(db.get("discover/caps/spotify"), null);
-  // keys that work: offered
+  // Spotify reads: offered
   const d2 = deps(db);
   d2.spotify = fakeSpotify({});
   assert.equal(await imports.createImports(d2).publishCaps(), true);
