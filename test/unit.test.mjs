@@ -1296,6 +1296,27 @@ test("artwork colours: an image seen lately isn't downloaded again; one that cou
   }
 });
 
+test("artwork colours: only formats jimp decodes get to it; a malformed ASF file labelled a JPEG is refused, not looped on", async () => {
+  const { artworkColors, readableImage } = require("../lib/colors.js");
+  // ASF's header GUID, then a sub-header of size 0: file-type 16 loops on this forever (GHSA-5v7r-6r5c-r473)
+  const asf = Buffer.alloc(118);
+  Buffer.from([0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11, 0xa6, 0xd9, 0x00, 0xaa, 0x00, 0x62, 0xce, 0x6c]).copy(asf);
+  assert.equal(readableImage(asf), false);
+  assert.equal(readableImage(png(1, 2, 3)), true);
+  for (const head of [[0xff, 0xd8, 0xff, 0xe0], [0x47, 0x49, 0x46, 0x38, 0x39, 0x61], [0x42, 0x4d, 0, 0], [0x49, 0x49, 0x2a, 0, 8], [0x4d, 0x4d, 0, 0x2a, 0]])
+    assert.equal(readableImage(Buffer.from(head)), true, Buffer.from(head).toString("hex"));
+  assert.equal(readableImage(Buffer.from("RIFF\0\0\0\0WEBPVP8 ")), false, "WebP: jimp 0.22 can't decode it");
+  assert.equal(readableImage(Buffer.from([0xff, 0xd8, 0xff])), false, "just a signature, no image");
+  assert.equal(readableImage(Buffer.alloc(0)), false);
+  const realFetch = global.fetch;
+  global.fetch = async () => new Response(asf, { status: 200, headers: { "content-type": "image/jpeg" } });
+  try {
+    await assert.rejects(artworkColors("https://img.test/asf-as-jpeg.jpg"), /not a JPEG, PNG, GIF, BMP or TIFF \(image\/jpeg\)/);
+  } finally {
+    global.fetch = realFetch;
+  }
+});
+
 // ─── Site health (tools/site-health.js) ─────────────────────────────────────
 const health = require("../tools/site-health.js");
 // esbuild --minify --sourcemap of a small script: greet() on lines 1-4, broken() on 5-8
