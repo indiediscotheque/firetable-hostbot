@@ -46,8 +46,8 @@ test("playlist ids from links, and the year playlists by default", () => {
   assert.equal(ytmsync.playlistIdOf("https://music.youtube.com/playlist?list=PLTW5JZnPjE_q3bQltmawTeCJNF2VfH_dN&si=60gNrUd4LeIgbh_q"), "PLTW5JZnPjE_q3bQltmawTeCJNF2VfH_dN");
   assert.equal(ytmsync.playlistIdOf("PLTW5JZnPjE_q3bQltmawTeCJNF2VfH_dN"), "PLTW5JZnPjE_q3bQltmawTeCJNF2VfH_dN");
   assert.equal(ytmsync.playlistIdOf("not a playlist!"), "");
-  assert.equal(ytmsync.parseSources("").length, 26);
-  assert.deepEqual(ytmsync.SOURCES.map((s) => s.year), Array.from({ length: 26 }, (_, i) => 2026 - i));
+  assert.equal(ytmsync.parseSources("").length, 27);
+  assert.deepEqual(ytmsync.SOURCES.map((s) => s.year), Array.from({ length: 27 }, (_, i) => 2027 - i));
   assert.deepEqual(ytmsync.parseSources("2027=https://music.youtube.com/playlist?list=PLabcdefghij1234&si=x, PLzyxwvutsr98765"),
     [{ year: 2027, id: "PLabcdefghij1234" }, { year: 0, id: "PLzyxwvutsr98765" }]);
 });
