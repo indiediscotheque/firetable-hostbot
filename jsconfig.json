@@ -4,9 +4,9 @@
     "allowJs": true,
     "checkJs": true,
     "noEmit": true,
+    "strict": false,
     "target": "es2022",
-    "module": "commonjs",
-    "moduleResolution": "node",
+    "module": "nodenext",
     "skipLibCheck": true,
     "typeRoots": [
       "test/node_modules/@types"

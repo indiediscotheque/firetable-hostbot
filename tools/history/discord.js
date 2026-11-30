@@ -165,7 +165,9 @@ async function fetchExport(input, dir) {
   if (!res.ok) throw new Error("couldn't download " + input + " (HTTP " + res.status + ")");
   if (/text\/html/.test(res.headers.get("content-type") || "")) throw new Error("got a web page instead of the export: share the file as \"anyone with the link\" and try again");
   var file = path.join(dir, "discord-export.json");
-  await stream.promises.pipeline(stream.Readable.fromWeb(res.body), fs.createWriteStream(file));
+  // fetch's body is the DOM ReadableStream type; Readable.fromWeb wants Node's (the same object at run time)
+  var body = /** @type {import("stream/web").ReadableStream} */ (/** @type {unknown} */ (res.body));
+  await stream.promises.pipeline(stream.Readable.fromWeb(body), fs.createWriteStream(file));
   return { file: file, downloaded: true };
 }
 
