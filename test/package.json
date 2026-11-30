@@ -14,12 +14,19 @@
     "size": "node line-limits.mjs"
   },
   "devDependencies": {
-    "@firebase/rules-unit-testing": "^4.0.1",
-    "@types/node": "22.19.1",
-    "eslint": "^9.39.1",
-    "firebase": "^11.10.0",
-    "firebase-tools": "^15.34.2",
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@types/node": "22.20.7",
+    "eslint": "^10.16.0",
+    "firebase": "^13.4.0",
+    "firebase-tools": "^15.37.0",
     "http_ece": "1.2.1",
-    "typescript": "5.9.3"
+    "typescript": "6.0.3"
+  },
+  "overrides": {
+    "@grpc/grpc-js@<1.13.6": "^1.14.3",
+    "glob": "^15.0.0",
+    "minimatch@>=7.0.0 <11.0.1": "^11.0.10",
+    "uuid@<11.1.1": "^11.1.1",
+    "@opentelemetry/core@<2.8.0": "^2.8.0"
   }
 }
