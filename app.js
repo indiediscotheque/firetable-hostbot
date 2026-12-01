@@ -1666,35 +1666,10 @@ var SWAP_API_UNITS = parseInt(process.env.SWAP_API_UNITS, 10);
 if (!(SWAP_API_UNITS >= 0)) SWAP_API_UNITS = 1000;
 
 
-// Other uploads of the same song the room has played: globalTracks links
-// every upload to its song (once the play history is published), and has
-// each one's tags. Up to 25 a song, YouTube ones only.
-var songSiblings = function(uploads) {
-  var db = firebase.database();
-  var seen = {};
-  return Promise.all((uploads || []).map(function(u) {
-    return db.ref("globalTracks/" + u.type + u.cid + "/song").once("value").then(function(s) { return s.val(); }, function() { return null; });
-  })).then(function(songs) {
-    var seenSong = new Set();
-    songs = songs.filter(function(id) {
-      if (!id || seenSong.has(id)) return false;
-      seenSong.add(id);
-      return true;
-    });
-    return Promise.all(songs.map(function(id) {
-      return db.ref("globalTracks").orderByChild("song").equalTo(id).limitToFirst(25).once("value").then(function(snap) {
-        var out = [];
-        snap.forEach(function(c) {
-          var v = c.val() || {};
-          if (c.key.charAt(0) !== "1" || seen[c.key]) return;
-          seen[c.key] = true;
-          out.push({ cid: c.key.slice(1), artist: String(v.artist || ""), title: String(v.title || "") });
-        });
-        return out;
-      }, function() { return []; });
-    }));
-  }).then(function(lists) { return [].concat.apply([], lists); });
-};
+// The room's other uploads of a song (lib/siblings.js): the swap search's
+// YouTube ones, and every one for Discover's playable links.
+var siblings = require("./lib/siblings").createSiblings({ db: firebase.database() });
+var songSiblings = siblings.youtube;
 
 // A YouTube Music playlist's tracks (no quota), remembered for 3 hours, so
 // the swap search, the YOUTUBE MUSIC sync and Discover read each year
@@ -1949,6 +1924,18 @@ var discoverTick = function() {
 };
 setInterval(discoverTick, 30 * 60 * 1000);
 setTimeout(discoverTick, 2 * 60 * 1000);
+// Discover's playable links (lib/discover-play.js): each song Discover shows
+// plays its YouTube Music audio track, or a working copy when its own link is
+// broken. A pass an hour (DISCOVER_PLAY_MINUTES), waiting while the nightly
+// swap run goes. DISCOVER_PLAY=false turns it off.
+var discoverPlay = require("./lib/discover-play").createDiscoverPlay({
+  db: firebase.database(), verify: youtubeProblems, scStatus: media.soundcloudStatus, uploadsOf: siblings.all,
+  lookup: function(items, o) { return swapper().lookup(items, o); },
+  busy: function() { return !!(swapperInstance && swapperInstance.state.running); },
+  log: console.log, minutes: envNumber("DISCOVER_PLAY_MINUTES", 60), maxChecks: envNumber("DISCOVER_PLAY_CHECKS", 2500),
+  maxSongs: envNumber("DISCOVER_PLAY_SONGS", 150), maxSearches: envNumber("DISCOVER_PLAY_SEARCHES", 150)
+});
+setInterval(function() { if (discoverOn && started && process.env.DISCOVER_PLAY !== "false") discoverPlay.tick(); }, 10 * 60 * 1000);
 // Genre playlists on YouTube Music (lib/ytplaylists.js), daily at
 // YTM_PLAYLIST_HOUR, once the bot can sign in to the room's YouTube account
 // (YOUTUBE_CLIENT_ID, YOUTUBE_CLIENT_SECRET, YOUTUBE_REFRESH_TOKEN; see
@@ -2136,6 +2123,7 @@ var room = {
   get themevote() { return themevote; },
   get botid() { return botid; },
   get swapper() { return swapper; },
+  get discoverPlay() { return discoverPlay; },
   get queue() { return queue; },
   get firebase() { return firebase; },
   get fitChat() { return fitChat; },

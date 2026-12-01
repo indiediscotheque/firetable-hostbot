@@ -36,6 +36,7 @@ Needs Node.js 22 or newer (`node -v`); on an older one the bot stops at startup 
 | `YOUTUBE_CLIENT_ID` / `YOUTUBE_CLIENT_SECRET` / `YOUTUBE_REFRESH_TOKEN` | optional: the room's YouTube account, for the [genre playlists on YouTube Music](#genre-playlists-on-youtube-music) (`tools/youtube-auth.js` prints them). Off until all three are set |
 | `YTM_PLAYLIST_HOUR` / `YTM_PLAYLIST_UNITS` / `YTM_GENRE_SONGS` / `YTM_GENRE_PLAYLISTS` | optional: the hour the genre playlists update (in `TZ`, default `6`), the quota units a run may spend (default `4000`), songs per playlist (default `50`), and `false` to turn them off |
 | `DISCOVER` | the public data for the site's Discover side (charts, new releases, theme nights, fires), on unless set to `false` (see [discover](#discover)) |
+| `DISCOVER_PLAY` / `DISCOVER_PLAY_MINUTES` / `DISCOVER_PLAY_CHECKS` / `DISCOVER_PLAY_SONGS` / `DISCOVER_PLAY_SEARCHES` | optional: [Discover's playable links](#discovers-playable-links): `false` turns them off; minutes between passes (`60`); uploads checked a pass (`2500`: 50 YouTube units); songs looked up a pass (`150`) and free searches a pass, per search source (`150`) |
 | `PUSH_NOTIFICATIONS` | push @mentions to phones and computers, on unless set to `false` (see [push notifications](#push-notifications)) |
 | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | optional, leave unset: the bot makes its own push keys. Set them only to bring keys from elsewhere |
 | `SOCIAL_GITHUB_TOKEN` | optional: starts the site's social posting every hour (see [social posting](#social-posting)). `SOCIAL_MINUTE` the minute past each hour (default `17`); `SOCIAL_POSTING=false` turns it off |
@@ -167,6 +168,7 @@ YouTube is checked with one direct call to the YouTube Data API (`videos.list`, 
 - `!plays` / `!firstplay`: how many times the playing song has been played, every version included, and when and by whom it was first and last played (see [play history](#play-history)).
 - `!review`, `!same <n>`, `!different <n>` (mods): answer the play history's tag questions, a few at a time.
 - `!pushtest`: send a test push notification to your own devices (the site's Settings has a button for it).
+- `!links`: how [Discover's playable links](#discovers-playable-links) are doing: songs checked, how many play another copy, and the last pass. `!links now` (mods) runs a pass now.
 - `!swaps`: how the last swap search went (see [swap suggestions](#swap-suggestions)). `!swapscan` (mods) runs it now for people seen since their last scan; `!swapscan all` for everyone.
 - `!ytmtest Artist - Title` (mods): what YouTube Music answers the bot's server for that song (songs, artist videos, fan uploads, the best match), to tell a missing song from a catalog that isn't answering.
 - `!genrelists`: how the last update of the [genre playlists on YouTube Music](#genre-playlists-on-youtube-music) went. `!genrelists run` (mods) runs one now.
@@ -355,6 +357,19 @@ Members choose whether their name shows on these public pages: `users/<uid>/publ
 
 Needs the latest `firebase-rules.json` published (`discover`, `discoverCache`, the user settings, including `users/<uid>/featured`, the up to 6 cards a member picks for their DJ page, and indexes on `globalSongs/plays` and `globalTracks/song`); until then the log says once what it couldn't save and the bot carries on. The all-time chart needs the [play history](#play-history) published. `DISCOVER=false` turns it all off.
 
+### Discover's playable links
+Every song Discover shows (the library's genre, artist, DJ and year pages, the song search, the charts and new releases) links to one upload, the one the room played last. Uploads break: videos are taken down, made private, blocked or no longer embeddable, SoundCloud tracks become previews. So the bot works out what Discover should play for each song (`lib/discover-play.js`) and the site plays that:
+1. **the song's YouTube Music audio track**, when it has one that plays here, whether or not its own link works (a music video, a fan upload or a SoundCloud upload that plays is still swapped for it);
+2. otherwise, **when its own link is broken**: a **SoundCloud** upload of the song the room has played that plays in full, then the **artist's video** on YouTube (the official music video first), then **another upload** of the song the room has played that still plays;
+3. otherwise **its own link stays**, broken or not, and the song is looked up again a week later, until a copy turns up.
+
+What to play is published at `discover/play/<type><cid>` (`{t, c, k}`: the type, the upload, and `a` an audio track, `v` a video or `s` SoundCloud, plus a SoundCloud copy's page and artwork); no entry means the upload itself. The site asks for the songs on the page as it draws them (a small read each, once a visit), plays and saves (to a playlist, the crate or the room) the copy that plays, and shows its artwork in place of a broken video's grey thumbnail.
+
+- **How songs are looked up:** with the swap search's free sources (room history, the year playlists, the Song / Video toggle, YouTube Music's and YouTube's searches, artist and album pages), sharing its saved answers (`swapCache/`, 30 days) and its pace, so a song already looked up for someone's playlist costs nothing. Every match is checked to play here with the same rules as every song the bot plays (`lib/checks.js`). No paid searches.
+- **When:** a pass every hour (`DISCOVER_PLAY_MINUTES`), waiting while the nightly swap run goes. Each pass checks the songs not checked for a week, the charts' and new releases' first, then the library's most played (`DISCOVER_PLAY_CHECKS`, 2,500 a pass: 50 YouTube units), and looks up `DISCOVER_PLAY_SONGS` (150) of those that aren't a working audio track. A song whose link broke or came back since is looked up again at once; a link whose copy stops playing is cleared.
+- **What it reads:** the song index (`discover/lib/songs/`) only when the library is republished (weekly), the current charts and new releases every 6 hours, and its own progress (`discoverCache/play/`) once at start. Two writes a pass. When the library is republished, links for songs it no longer shows are cleared.
+- The log and `!links` say what each pass did. `DISCOVER_PLAY=false` (or `DISCOVER=false`) turns it off. Needs nothing new in `firebase-rules.json` (`discover/` and `discoverCache/` already allow it).
+
 ## one copy at a time
 Only one copy of the bot runs the room. The running copy holds `botLock` in the database; another copy (say, one started on a laptop with the live `.env`) logs `another copy of the bot is running` and waits, taking over only if the first stops. A copy that loses the lock to another stops itself (pm2 then restarts it, and it waits). Needs the latest `firebase-rules.json` published; before that the log says so and the bot runs as before.
 
@@ -428,7 +443,8 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/lock.js` | one copy at a time (`botLock`) and the heartbeat (`botSeen`) |
 | `lib/seasons.js` | the seasons read from the live site's `config.js` (never run) |
 | `lib/lastfm.js` | scrobbling and play counts |
-| `lib/swaps.js`, `lib/ytmsync.js`, `lib/ytplaylists.js`, `lib/discover.js`, `lib/imports.js`, `lib/stage.js`, … | swap suggestions, the YOUTUBE MUSIC playlist, genre playlists, Discover, imports, the live stage's summary (their sections above) |
+| `lib/siblings.js` | the room's other uploads of a song (`globalTracks`), for the swap search and Discover's playable links |
+| `lib/swaps.js`, `lib/ytmsync.js`, `lib/ytplaylists.js`, `lib/discover.js`, `lib/discover-play.js`, `lib/imports.js`, `lib/stage.js`, … | swap suggestions, the YOUTUBE MUSIC playlist, genre playlists, Discover and its playable links, imports, the live stage's summary (their sections above) |
 
 New features go in a module of their own. Files are held to 500 lines of code and functions to 80 (ESLint `max-lines`; comments don't count); the ones already over keep today's size as their cap, which only goes down (`test/line-limits.json`, `cd test && npm run size`; CLAUDE.md, "File size").
 

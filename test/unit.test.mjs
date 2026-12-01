@@ -1445,9 +1445,22 @@ const seat = (id) => ({ name: id, id, plays: 0 });
 test("commands: every one belongs to one group and is a function", () => {
   const names = commandGroups.flatMap((g) => Object.keys(g));
   assert.equal(new Set(names).size, names.length, "no command in two groups");
-  assert.equal(names.length, 62);
+  assert.equal(names.length, 63);
   for (const g of commandGroups) for (const [name, fn] of Object.entries(g)) assert.equal(typeof fn, "function", "!" + name);
-  for (const n of ["addme", "removeme", "skip", "theme", "suggest", "flag", "bpm", "fixtags", "grab", "dance", "ytsync", "swaps"]) assert.ok(names.includes(n), "!" + n);
+  for (const n of ["addme", "removeme", "skip", "theme", "suggest", "flag", "bpm", "fixtags", "grab", "dance", "ytsync", "swaps", "links"]) assert.ok(names.includes(n), "!" + n);
+});
+
+test("commands: !links says how Discover's links are doing, and !links now (mods) runs a pass", () => {
+  let passes = 0;
+  const discoverPlay = { state: { running: false, songs: 120, linked: 7, last: null }, pass: () => { passes++; return Promise.resolve(); } };
+  const room = fakeRoom([], { discoverPlay, fitChat: (t) => t, isMod: (uid) => uid === "mod" });
+  say(room, "u1", "!links");
+  assert.match(room.said.pop(), /^Discover links \(120 songs, 7 play another copy\): no pass yet\.$/);
+  say(room, "u1", "!links now");
+  assert.equal(passes, 0);
+  say(room, "mod", "!links now");
+  assert.equal(passes, 1);
+  assert.match(room.said.pop(), /Checking Discover's songs/);
 });
 
 test("commands: !addme seats you when there's room and lines you up when there isn't", () => {
