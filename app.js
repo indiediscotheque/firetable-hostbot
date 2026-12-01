@@ -2007,69 +2007,7 @@ if (socialTrigger) {
 
 // The bus (!removeafter, !leaveafter 3, !leavein 45m): lib/bus.js, made with the room below.
 
-// @mention inbox (indiediscotheque/firetable-user#96): file every @name in a
-// chat message under mentions/<their uid>, so they see it even if they were
-// away. Not for bot commands, @everyone, yourself, the bot, or between people
-// who have blocked each other.
-var fileMentions = function(chatID, chatData, fromName) {
-  if (chatData.botCmd || !chatData.id || chatData.id == botid) return;
-  var re = /@([A-Za-z0-9_]{1,22})(?![A-Za-z0-9_])/g, m, seen = {};
-  while ((m = re.exec(chatData.txt))) {
-    var name = m[1].toLowerCase();
-    if (name == "everyone" || seen[name]) continue;
-    seen[name] = true;
-    var target = null;
-    for (var uid in users) {
-      if (users.hasOwnProperty(uid) && users[uid].username && users[uid].username.toLowerCase() == name) target = uid;
-    }
-    if (!target || target == chatData.id || users[target].hostbot) continue;
-    (function(target) {
-      var db = firebase.database();
-      Promise.all([
-        db.ref("blocks/" + target + "/" + chatData.id).once("value"),
-        db.ref("blocks/" + chatData.id + "/" + target).once("value")
-      ]).then(function(blocked) {
-        if (blocked[0].val() || blocked[1].val()) return;
-        return db.ref("mentions/" + target + "/" + chatID).set({
-          from: fromName,
-          fromId: chatData.id,
-          txt: chatData.txt,
-          time: chatData.time || Date.now(),
-          read: false
-        }).then(function() {
-          push.mention(target, chatID, chatData, fromName);
-        });
-      }).catch(function(err) {
-        console.log("mention error:", err && err.message);
-      });
-    })(target);
-  }
-};
-
-// Mentions are kept for 30 days
-// (only the old ones are read: who has mentions, then each person's mentions
-// older than 30 days through the time index)
-var pruneMentions = function() {
-  var cutoff = Date.now() - 30 * 24 * 60 * 60 * 1000;
-  var ref = firebase.database().ref("mentions");
-  shallowKeys("mentions").then(function(people) {
-    return Promise.all(people.map(function(uid) {
-      return ref.child(uid).orderByChild("time").endAt(cutoff).once("value").then(function(snap) {
-        var updates = {};
-        snap.forEach(function(item) {
-          updates[uid + "/" + item.key] = null;
-        });
-        return updates;
-      });
-    }));
-  }).then(function(perPerson) {
-    var updates = Object.assign.apply(null, [{}].concat(perPerson));
-    if (Object.keys(updates).length) return ref.update(updates);
-  }).catch(function(err) {
-    console.log("mention prune error:", err && err.message);
-  });
-};
-setInterval(pruneMentions, 6 * 60 * 60 * 1000);
+// The @mention inbox, replies included: lib/mentions.js, made below once push is.
 
 // ─── Push notifications: @mentions to phones and computers (lib/push.js) ────
 var push = require("./lib/push").createPush({
@@ -2082,6 +2020,16 @@ var push = require("./lib/push").createPush({
   shallowKeys: function(path) { return shallowKeys(path); }
 });
 setInterval(push.prune, 6 * 60 * 60 * 1000);
+
+// @mentions and replies, filed in each person's inbox and pushed (lib/mentions.js)
+var mentions = require("./lib/mentions").createMentions({
+  db: function() { return firebase.database(); },
+  users: function() { return users; },
+  botid: function() { return botid; },
+  push: function() { return push; },
+  shallowKeys: function(path) { return shallowKeys(path); }
+});
+setInterval(mentions.prune, 6 * 60 * 60 * 1000);
 
 // One chat message: a command, a 🔥/🌧 or a theme vote. An error in a command
 // is logged and that command is dropped; it never takes the bot down.
@@ -2184,7 +2132,7 @@ var room = {
   get genrePlaylists() { return genrePlaylists; },
   get flagTrackForDJ() { return flagTrackForDJ; },
   get flagCodeFor() { return flagCodeFor; },
-  get fileMentions() { return fileMentions; },
+  get fileMentions() { return mentions.file; },
   get chatCounts() { return chatCounts; },
   get bpmKey() { return bpmKey; },
   get YTM_PLAYLIST_HOUR() { return YTM_PLAYLIST_HOUR; },
@@ -2212,7 +2160,7 @@ var markChatReady = function() {
   grabSummaries.start();
   songImports.start();
   claimLowercaseNames();
-  pruneMentions();
+  mentions.prune();
   push.init();
   bus.start();
 };

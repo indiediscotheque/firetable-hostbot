@@ -1679,3 +1679,50 @@ test("bus: a track marked as the end of a set puts its DJ on the bus when it sta
   assert.deepEqual([plain.said, plain.table[0].removeAfter], [[], undefined]);
 });
 
+
+// ─── The @mention inbox and replies (lib/mentions.js) ───────────────────────
+const { createMentions } = require("../lib/mentions.js");
+const { fakeDb: mentionsDb } = await import("./fake-db.mjs");
+
+/** The mention filer over a fake database: who's in the room, what was pushed. */
+function fakeMentions(data) {
+  const db = mentionsDb(Object.assign({ chatData: {}, blocks: {}, mentions: {} }, data));
+  const pushed = [];
+  const users = { ann: { username: "Ann" }, bea: { username: "Bea" }, cy: { username: "Cy" }, bot: { username: "jarvis", hostbot: true } };
+  const m = createMentions({
+    db: () => db, users: () => users, botid: () => "bot", shallowKeys: async () => [], log() {},
+    push: () => ({ mention: (target, chatID, chatData, from, reply) => pushed.push([target, chatID, from, !!reply]) })
+  });
+  return { m, db, pushed };
+}
+
+test("mentions: each @name once, not @everyone or someone not here", () => {
+  const { m } = fakeMentions();
+  assert.deepEqual(m.named("@bea hi @BEA and @cy, @everyone @nobody"), ["bea", "cy"]);
+  assert.deepEqual(m.named(""), []);
+});
+
+test("mentions: a reply is filed for whoever wrote the message it answers, marked reply", async () => {
+  const f = fakeMentions({ chatData: { orig: { id: "bea", txt: "good song", time: 1 } } });
+  await f.m.file("r1", { id: "ann", txt: "agreed", time: 5, replyTo: "orig" }, "Ann");
+  const snap = await f.db.ref("mentions/bea/r1").once("value");
+  assert.deepEqual(snap.val(), { from: "Ann", fromId: "ann", txt: "agreed", time: 5, read: false, reply: true });
+  assert.deepEqual(f.pushed, [["bea", "r1", "Ann", true]]);
+});
+
+test("mentions: a reply that also @names its author is filed once, as a mention", async () => {
+  const f = fakeMentions({ chatData: { orig: { id: "bea", txt: "x", time: 1 } } });
+  await f.m.file("r2", { id: "ann", txt: "@Bea yes", time: 5, replyTo: "orig" }, "Ann");
+  assert.deepEqual(f.pushed, [["bea", "r2", "Ann", false]]);
+  assert.equal((await f.db.ref("mentions/bea/r2/reply").once("value")).val(), null);
+});
+
+test("mentions: no reply filed to yourself, the bot, a message gone, a bad id, or across a block", async () => {
+  const f = fakeMentions({
+    chatData: { mine: { id: "ann", txt: "x" }, bots: { id: "bot", txt: "x" }, cys: { id: "cy", txt: "x" } },
+    blocks: { cy: { ann: true } }
+  });
+  for (const replyTo of ["mine", "bots", "gone", "a/b", 7, "cys"]) await f.m.file("r" + replyTo, { id: "ann", txt: "hm", time: 5, replyTo }, "Ann");
+  await f.m.file("cmd", { id: "ann", txt: "!skip", botCmd: true, replyTo: "cys" }, "Ann");
+  assert.deepEqual(f.pushed, []);
+});

@@ -60,6 +60,10 @@ await expect("DENIED", "message key with a space", eve.ref("chatData/a b").set({
 await expect("DENIED", "feed key with selector characters", atomicChat("eve", "k3", "f,*"));
 await expect("DENIED", "feed entry pointing into a message", eve.ref("chatFeed/fk4").set({ chatID: "evemsg/txt" }));
 await expect("DENIED", "message key longer than 40", atomicChat("eve", "k".repeat(41), "fk5"));
+await expect("DENIED", "reply to a message that doesn't exist", atomicChat("eve", "r1", "fr1", { replyTo: "nosuchmsg" }));
+await expect("DENIED", "reply pointing into a message", atomicChat("eve", "r2", "fr2", { replyTo: "bobmsg/txt" }));
+await expect("DENIED", "reply that isn't a message id", atomicChat("eve", "r3", "fr3", { replyTo: 5 }));
+await expect("DENIED", "reply to itself", atomicChat("eve", "r4", "fr4", { replyTo: "r4" }));
 
 console.log("-- chat: normal use (ALLOWED)");
 await expect("ALLOWED", "message + feed entry in one write", atomicChat("eve", "a1", "fa1"));
@@ -67,6 +71,8 @@ await expect("ALLOWED", "older three-step send", eve.ref("chatData/s1").set({ id
   .then(() => eve.ref("chatFeed/fs1").set({ chatID: "s1" })).then(() => eve.ref("chatData/s1/feedID").set("fs1")));
 await expect("ALLOWED", "bot command in one write", atomicChat("eve", "a2", "fa2", { txt: "!addme", botCmd: true }));
 await expect("ALLOWED", "message sharing your card", atomicChat("eve", "a3", "fa3", { card: "c1" }));
+await expect("ALLOWED", "reply to a message", atomicChat("eve", "r5", "fr5", { replyTo: "bobmsg" }));
+await expect("DENIED", "change which message a reply answers", eve.ref("chatData/r5/replyTo").set("evemsg"));
 await expect("ALLOWED", "react to a message", eve.ref("chatData/bobmsg/reactions/fire/eve").set(true));
 await expect("ALLOWED", "delete own message", eve.ref("chatData/a2").remove());
 await expect("ALLOWED", "mod hides a message", db("mod1").ref("chatFeed/f1/hidden").set(true));
