@@ -240,6 +240,34 @@ test("theme nights are published with their songs, and a night cut by the window
   assert.equal(db.get("discover/themes/night/" + id).rows.length, 3);
 });
 
+test("theme nights: a run longer than a day is the room's standing sound, not a night", () => {
+  const H = 3600000, T = local(2026, 11, 6, 20);
+  const plays = [];
+  for (let h = 0; h <= 30; h += 1) plays.push(play("S" + h, T + h * H, { th: "alt dance . synth" })); // 30 hours, never 2 apart
+  plays.push(play("X", T + 40 * H, { th: "Italo Night" }), play("Y", T + 40.1 * H, { th: "Italo Night" }), play("Z", T + 40.2 * H, { th: "Italo Night" }));
+  const runs = discover.themeRuns(plays);
+  assert.deepEqual(runs.nights.map((n) => n.theme), ["Italo Night"]);
+  assert.deepEqual(runs.long, [{ id: "n" + T.toString(36), from: T }]);
+  assert.deepEqual(discover.themeNights(plays).map((n) => n.theme), ["Italo Night"]);
+});
+
+test("a published night that grew past a day is removed, once", async () => {
+  const H = 3600000, now = local(2026, 11, 10, 23), T = now - 30 * H;
+  const playLog = {};
+  for (let h = 0; h <= 28; h += 1) playLog["p" + String(h).padStart(3, "0")] = play("S" + h, T + h * H, { th: "alt dance . synth" });
+  const id = "n" + T.toString(36);
+  const { db, d } = setup({
+    playLog,
+    discover: { themes: { index: { [id]: { theme: "alt dance . synth", from: T, to: T + 20 * H, n: 21 } }, night: { [id]: { theme: "alt dance . synth", rows: [] } } } }
+  }, { now: () => now });
+  await d.refreshThemes(36);
+  assert.equal(db.get("discover/themes/index/" + id), null);
+  assert.equal(db.get("discover/themes/night/" + id), null);
+  const n = db.writes.length;
+  await d.refreshThemes(36);
+  assert.equal(db.writes.length, n, "nothing sent again");
+});
+
 test("fires earned: each DJ's fires and most-fired songs; opted-out names, skips and plays without fires left out", () => {
   const T = local(2026, 11, 6, 20);
   const plays = [
@@ -280,6 +308,23 @@ test("the play log window: downloaded once, then each new play; older spans are 
   await db.ref("playLog").push(play("E", now - 2000));
   assert.deepEqual((await win.between(now - 86400000 - 1, now + 1)).map((e) => e.s), ["C", "E", "D"], "oldest first");
   assert.equal(db.reads.length, readsBefore, "new plays arrive without a read");
+});
+
+test("the day's archive read downloads only what's older than the window", async () => {
+  const now = local(2026, 12, 20), D = 86400000;
+  const playLog = {
+    o1: play("A", now - 200 * D), o2: play("A", now - 150 * D), o3: play("B", now - 100 * D), // older than the window
+    w1: play("A", now - 20 * D), w2: play("C", now - 2 * D) // the window holds these
+  };
+  const db0 = setup({ playLog }, { now: () => now });
+  const win = discover.playLogWindow(db0.db, { now: () => now });
+  const { d } = setup({}, { db: db0.db, now: () => now, playLog: win });
+  await win.ready;
+  const before = db0.db.fetched.length;
+  await d.refreshPeriod("year");
+  const sent = db0.db.fetched.slice(before).filter((f) => f.p === "playLog").reduce((n, f) => n + f.n, 0);
+  assert.equal(sent, 3, "only the three older plays were downloaded");
+  assert.equal(db0.db.get("discover/charts/year/2026").plays, 5, "the chart still counts all five");
 });
 
 test("the chart after each song reads no play log, and an unchanged chart isn't sent again", async () => {
