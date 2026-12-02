@@ -208,6 +208,7 @@
             }
           },
           "spotify": { ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9]{22}$/)" },
+          "spotifyKind": { ".validate": "newData.isString() && newData.val().matches(/^(playlist|album|track)$/) && newData.parent().hasChild('spotify')" },
           "name": { ".validate": "root.child('users/' + auth.uid + '/hostbot').val() == true && newData.isString() && newData.val().length <= 100" },
           "by": { ".validate": "root.child('users/' + auth.uid + '/hostbot').val() == true && newData.isString() && newData.val().length <= 100" },
           "skipped": { ".validate": "root.child('users/' + auth.uid + '/hostbot').val() == true && newData.isNumber()" },

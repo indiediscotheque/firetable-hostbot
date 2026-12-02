@@ -105,3 +105,29 @@ test("songOf: tracks only, and a track's length when it has one", () => {
   assert.equal(spotify.songOf({ uri: "spotify:local:a:b:c:1", title: "Mine", subtitle: "Me" }), null);
   assert.deepEqual(spotify.songOf({ title: "Untimed", subtitle: "Someone, Guest" }), { a: "Someone, Guest", t: "Untimed" });
 });
+
+test("an album's songs and one song's, from their own embed pages", async () => {
+  const ALBUM = "4aawyAB9vmqN3uQ7FjRGTy", SONG = "4uLU6hMCjMI75M1A2tKUQC";
+  const calls = [];
+  const sp = spotify.createSpotify({ http: async (url) => {
+    calls.push(String(url));
+    if (String(url).endsWith("/album/" + ALBUM)) return { status: 200, headers: new Map(), body: page({ state: { data: { entity: { type: "album", name: "Global Warming", subtitle: "Pitbull",
+      trackList: [track("Global Warming (feat. Sensato)", "Pitbull,\u00a0Sensato", 85400), track("Feel This Moment", "Pitbull", 229000)] } } } }) };
+    if (String(url).endsWith("/track/" + SONG)) return { status: 200, headers: new Map(), body: page({ state: { data: { entity: { type: "track", name: "Never Gonna Give You Up",
+      uri: "spotify:track:" + SONG, artists: [{ name: "Rick Astley" }], duration: 213573 } } } }) };
+    return { status: 200, headers: new Map(), body: page({ status: 404 }) };
+  } });
+  const album = await sp.read("album", ALBUM);
+  assert.equal(album.name, "Global Warming");
+  assert.equal(album.by, "Pitbull");
+  assert.deepEqual(album.tracks[1], { a: "Pitbull", t: "Feel This Moment", d: 229 });
+  const song = await sp.read("track", SONG);
+  assert.deepEqual(song.tracks, [{ a: "Rick Astley", t: "Never Gonna Give You Up", d: 214 }]);
+  assert.equal(song.name, "Never Gonna Give You Up");
+  assert.equal(song.by, "Rick Astley");
+  assert.deepEqual(calls, ["https://open.spotify.com/embed/album/" + ALBUM, "https://open.spotify.com/embed/track/" + SONG]);
+  await assert.rejects(sp.read("track", "0000000000000000000000"), (e) => e.code === "gone" && /that song/.test(e.message));
+  await assert.rejects(sp.read("album", "nope"), (e) => e.code === "gone");
+  // the playlist reader is unchanged
+  assert.equal(typeof sp.playlist, "function");
+});
