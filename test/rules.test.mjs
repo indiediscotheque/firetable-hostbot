@@ -108,6 +108,16 @@ await expect("ALLOWED", "a Turntable special avatar", eve.ref("users/eve/ttAvata
 await expect("DENIED", "someone else's Turntable avatar", eve.ref("users/bob/ttAvatar").set("8"));
 await expect("DENIED", "a Turntable avatar that's a link", eve.ref("users/eve/ttAvatar").set("https://example.com/a.png"));
 await expect("DENIED", "a Turntable avatar that's a number", eve.ref("users/eve/ttAvatar").set(8));
+await expect("DENIED", "a supermods' Turntable avatar (26)", eve.ref("users/eve/ttAvatar").set("26"));
+await expect("DENIED", "a supermods' Turntable avatar (35)", eve.ref("users/eve/ttAvatar").set("35"));
+await expect("ALLOWED", "a Turntable avatar that starts like a supermods' one", eve.ref("users/eve/ttAvatar").set("260"));
+await expect("ALLOWED", "a supermod wears a supermods' Turntable avatar", db("boss").ref("users/boss/ttAvatar").set("26").then(() => db("boss").ref("users/boss/ttAvatar").set("35")));
+await expect("ALLOWED", "my Turntable cat (head.body.visor)", eve.ref("users/eve/ttCat").set("32.1.17"));
+await expect("DENIED", "a cat part past 32", eve.ref("users/eve/ttCat").set("33.1.1"));
+await expect("DENIED", "a cat part of 0", eve.ref("users/eve/ttCat").set("0.1.1"));
+await expect("DENIED", "a cat with a part missing", eve.ref("users/eve/ttCat").set("1.1"));
+await expect("DENIED", "someone else's cat", eve.ref("users/bob/ttCat").set("1.1.1"));
+await expect("ALLOWED", "wearing my cat (deepcut's id for it)", eve.ref("users/eve/ttAvatar").set("3000"));
 await expect("ALLOWED", "my laptop's stickers", eve.ref("users/eve/ttLaptop").set("pink;heart,25,30,-10,100;e1faa9,70,60,12,120"));
 await expect("ALLOWED", "a bare lid", eve.ref("users/eve/ttLaptop").set("silver"));
 await expect("DENIED", "someone else's laptop", eve.ref("users/bob/ttLaptop").set("black"));
