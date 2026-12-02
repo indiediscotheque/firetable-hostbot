@@ -149,8 +149,9 @@ test("start() picks up new jobs in order, and old ones are cleared", async () =>
 const fakeSpotify = (playlists, opts = {}) => ({
   configured: () => opts.configured !== false,
   check: async () => opts.ok !== false,
-  playlist: async (id) => {
-    if (playlists[id]) return playlists[id];
+  read: async (kind, id) => {
+    const got = playlists[kind === "playlist" ? id : kind + ":" + id];
+    if (got) return got;
     throw Object.assign(new Error("not shared"), { code: "gone" });
   }
 });
@@ -178,6 +179,35 @@ test("a Spotify playlist: its songs, name and owner go into the job, then each i
   assert.equal(no.status, "failed");
   assert.match(no.note, /private, or it's gone/);
   assert.equal(no.items, undefined);
+});
+
+test("a Spotify album or song (spotifyKind): read as one, then found; one Spotify won't share says which", async () => {
+  const db = fakeDb(Object.assign(room(), { importJobs: { eve: {
+    a1: { spotify: "4aawyAB9vmqN3uQ7FjRGTy", spotifyKind: "album", format: "ytm", status: "new", at: NOW },
+    t1: { spotify: "4uLU6hMCjMI75M1A2tKUQC", spotifyKind: "track", format: "ytm", status: "new", at: NOW },
+    t2: { spotify: "0000000000000000000000", spotifyKind: "track", format: "ytm", status: "new", at: NOW },
+    x1: { spotify: "6rqhFgbbKwnb9MLmUQDhG6", spotifyKind: "nonsense", format: "ytm", status: "new", at: NOW } } } }));
+  const d = deps(db);
+  d.spotify = fakeSpotify({
+    "album:4aawyAB9vmqN3uQ7FjRGTy": { name: "Late Night", by: "Men I Trust", total: 1, skipped: 0, tracks: [{ a: "Men I Trust", t: "Show Me How", d: 215 }] },
+    "track:4uLU6hMCjMI75M1A2tKUQC": { name: "María También", by: "Khruangbin", total: 1, skipped: 0, tracks: [{ a: "Khruangbin", t: "María También", d: 245 }] },
+    "6rqhFgbbKwnb9MLmUQDhG6": { name: "Night Drive", by: "Chris", total: 1, skipped: 0, tracks: [{ a: "Men I Trust", t: "Show Me How" }] }
+  });
+  const imp = imports.createImports(d);
+  await imp.runJob("eve", "a1");
+  assert.equal(db.get("importJobs/eve/a1/name"), "Late Night");
+  assert.equal(db.get("importJobs/eve/a1/results/0/s"), "song");
+  await imp.runJob("eve", "t1");
+  const song = db.get("importJobs/eve/t1");
+  assert.equal(song.status, "done");
+  assert.deepEqual(song.items, [{ a: "Khruangbin", t: "María También", d: 245 }]);
+  assert.equal(song.results[0].s, "room");
+  await imp.runJob("eve", "t2");
+  assert.equal(db.get("importJobs/eve/t2/status"), "failed");
+  assert.match(db.get("importJobs/eve/t2/note"), /won't share that song/);
+  // a kind it doesn't know is a playlist
+  await imp.runJob("eve", "x1");
+  assert.equal(db.get("importJobs/eve/x1/name"), "Night Drive");
 });
 
 test("when the bot can't read Spotify: a Spotify job fails with a note, and the site isn't offered Spotify", async () => {

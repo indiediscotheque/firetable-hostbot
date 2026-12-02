@@ -475,6 +475,9 @@ await expect("ALLOWED", "ask the bot to read a Spotify playlist (no songs yet)",
 await expect("DENIED", "a job with neither songs nor a playlist", eve.ref("importJobs/eve/-Nspo002").set(spotifyJob({ spotify: null })));
 await expect("DENIED", "a playlist id that isn't one", eve.ref("importJobs/eve/-Nspo003").set(spotifyJob({ spotify: "../../users/bob" })));
 await expect("DENIED", "write the playlist's name yourself", eve.ref("importJobs/eve/-Nspo004").set(spotifyJob({ name: "Mine" })));
+await expect("ALLOWED", "ask the bot to read a Spotify song or album (a dropped link)", eve.ref("importJobs/eve/-Nspo005").set(spotifyJob({ spotifyKind: "track" })));
+await expect("DENIED", "a kind of Spotify link it doesn't read", eve.ref("importJobs/eve/-Nspo006").set(spotifyJob({ spotifyKind: "artist" })));
+await expect("DENIED", "a kind with no Spotify id", eve.ref("importJobs/eve/-Nspo007").set(spotifyJob({ spotify: null, spotifyKind: "track", items: [{ a: "A", t: "B" }] })));
 await expect("ALLOWED", "the bot writes the playlist's songs, name and owner", db("bot").ref("importJobs/eve/-Nspo001").update({ status: "working", n: 0,
   items: [{ a: "Khruangbin", t: "Maria Tambien", d: 245 }], name: "Night Drive", by: "Chris", skipped: 1 }));
 await expect("DENIED", "a playlist name of 200 KB", db("bot").ref("importJobs/eve/-Nspo001/name").set(big));
