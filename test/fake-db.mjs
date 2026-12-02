@@ -7,6 +7,7 @@ export function fakeDb(data) {
   const reads = [];
   const writes = [];
   const fetched = [];
+  const sent = []; // each write as it was sent: {paths, bytes}
   const listeners = [];
   const parts = (p) => String(p || "").split("/").filter(Boolean);
   const get = (p) => parts(p).reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), root.v) ?? null;
@@ -90,9 +91,14 @@ export function fakeDb(data) {
   };
   let pushes = 0;
   const ref = (p = "") => Object.assign(query(p), {
-    set: async (v) => { writes.push(p); put(p, v); notify(); },
-    remove: async () => { writes.push(p); put(p, null); notify(); },
-    update: async (u) => { for (const [k, v] of Object.entries(u)) { writes.push((p ? p + "/" : "") + k); put(p + "/" + k, v); } notify(); },
+    set: async (v) => { writes.push(p); sent.push({ paths: [p], bytes: JSON.stringify(v ?? null).length }); put(p, v); notify(); },
+    remove: async () => { writes.push(p); sent.push({ paths: [p], bytes: 4 }); put(p, null); notify(); },
+    update: async (u) => {
+      const paths = Object.keys(u).map((k) => (p ? p + "/" : "") + k);
+      if (paths.length) sent.push({ paths, bytes: JSON.stringify(u).length });
+      for (const [k, v] of Object.entries(u)) { writes.push((p ? p + "/" : "") + k); put(p + "/" + k, v); }
+      notify();
+    },
     push: async (v) => {
       const key = "k" + String(++pushes).padStart(6, "0");
       writes.push(p + "/" + key);
@@ -101,5 +107,5 @@ export function fakeDb(data) {
       return { key };
     }
   });
-  return { ref, get, reads, writes, fetched };
+  return { ref, get, reads, writes, fetched, sent };
 }
