@@ -7,3 +7,5 @@ auto-update.log
 *-debug.log
 # play history toolkit's database and reports (tools/history)
 history-data/
+# the bot's copies of what it reads, kept between restarts (lib/playlog-window.js)
+cache/

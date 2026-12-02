@@ -4,7 +4,9 @@
 //   cd test && npx firebase emulators:exec --only database,auth --project demo-ft "node bot.test.mjs"
 // Pass a scenario name to run just that one.
 import { spawn } from "child_process";
-import { readFileSync } from "fs";
+import { readFileSync, mkdtempSync } from "fs";
+import { join } from "path";
+import { tmpdir } from "os";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
@@ -58,7 +60,8 @@ function startBot(scenario, env = {}) {
       PATH: process.env.PATH, HOME: process.env.HOME, SCENARIO: scenario, AUTODJ: "false", TRACKBROKEN_MESSAGES: "true",
       FIRETABLE_USER: "bot@test.dev", FIRETABLE_PASS: "botpass123", FIREBASE_KEY: "fake", FIREBASE_AUTH: "demo-ft.firebaseapp.com",
       FIREBASE_DB: "http://127.0.0.1:9000?ns=demo-ft", SOUNDCLOUD_KEY: "web-client-id",
-      YTMUSIC_SYNC: "false" // on in the youtube_music_sync scenario only
+      YTMUSIC_SYNC: "false", // on in the youtube_music_sync scenario only
+      CACHE_DIR: mkdtempSync(join(tmpdir(), "ft-bot-cache-")) // each run's database is new: no copies from the last
     }, env)
   });
   p.out = "";

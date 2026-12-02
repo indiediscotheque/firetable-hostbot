@@ -310,6 +310,60 @@ test("the play log window: downloaded once, then each new play; older spans are 
   assert.equal(db.reads.length, readsBefore, "new plays arrive without a read");
 });
 
+test("the play log window on disk: a restart reads only the plays since the copy", async () => {
+  const fs = require("fs"), os = require("os"), path = require("path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-window-"));
+  const file = path.join(dir, "cache", "playlog-window.json");
+  const D = 86400000;
+  let now = local(2026, 11, 10);
+  const playLog = {};
+  for (let i = 0; i < 40; i++) playLog["p" + String(i).padStart(2, "0")] = play("S" + i, now - (40 - i) * D);
+  const { db } = setup({ playLog });
+  const sent = () => db.fetched.filter((f) => f.p === "playLog").reduce((n, f) => n + f.n, 0);
+  const logs = [];
+  const first = discover.playLogWindow(db, { now: () => now, file, log: (m) => logs.push(m) });
+  await first.ready;
+  assert.equal(sent(), 40, "no copy yet: the whole window");
+  assert.equal(await first.save(), true);
+  assert.ok(fs.existsSync(file) && !fs.existsSync(file + ".tmp"), "written whole, then renamed");
+
+  // a day later the bot restarts; two plays came in meanwhile
+  now += D;
+  await db.ref("playLog").push(play("N1", now - 3 * 3600000));
+  await db.ref("playLog").push(play("N2", now - 3600000));
+  const before = sent();
+  const second = discover.playLogWindow(db, { now: () => now, file, log: (m) => logs.push(m) });
+  await second.ready;
+  assert.ok(sent() - before <= 3, "only the last play's overlap and what's new: " + (sent() - before));
+  assert.equal(second.size(), 42, "the 40 from disk and the two new ones");
+  const all = await second.between(now - 70 * D, now + 1);
+  assert.deepEqual(all.slice(-3).map((e) => e.s), ["S39", "N1", "N2"], "the copy and the database, merged in order");
+  assert.ok(logs.some((m) => /play log from disk \(40 plays\)/.test(m)), logs.join("\n"));
+
+  // the bot's own settings name the same place: CACHE_DIR and FIREBASE_DB
+  const b0 = sent();
+  const fromEnv = discover.playLogWindow(db, { now: () => now, env: { CACHE_DIR: path.dirname(file) } });
+  await fromEnv.ready;
+  assert.ok(sent() - b0 <= 3, "CACHE_DIR finds the copy");
+  assert.equal(fromEnv.size(), 42);
+
+  // a copy from another database, that doesn't reach back far enough, or is unreadable, is ignored
+  const b1 = sent();
+  await discover.playLogWindow(db, { now: () => now, file, source: "https://other.example" }).ready;
+  assert.equal(sent() - b1, 42, "another database's copy: the whole window");
+  fs.writeFileSync(file, JSON.stringify({ v: 1, source: "", covered: now, plays: [] }));
+  const b2 = sent();
+  await discover.playLogWindow(db, { now: () => now, file }).ready;
+  assert.equal(sent() - b2, 42, "too short: the whole window again");
+  fs.writeFileSync(file, "{not json");
+  const b3 = sent();
+  const fresh = discover.playLogWindow(db, { now: () => now, file });
+  await fresh.ready;
+  assert.equal(sent() - b3, 42, "unreadable: the whole window again");
+  assert.equal(fresh.size(), 42);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("the day's archive read downloads only what's older than the window", async () => {
   const now = local(2026, 12, 20), D = 86400000;
   const playLog = {
