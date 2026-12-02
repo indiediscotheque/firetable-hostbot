@@ -1864,7 +1864,8 @@ var discoverer = function() {
       colors: artworkColors,
       sources: ytmsync.parseSources(process.env.YTMUSIC_SOURCES),
       // the recent play log in memory: the chart after each song reads nothing
-      playLog: discover.playLogWindow(firebase.database(), { now: serverNow, log: console.log }),
+      // (and on disk, so a restart reads only the plays since)
+      playLog: discover.playLogWindow(firebase.database(), { now: serverNow, log: console.log, env: process.env }),
       log: console.log
     });
   }
