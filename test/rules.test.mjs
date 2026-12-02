@@ -486,6 +486,73 @@ await expect("ALLOWED", "the bot says the site can offer Spotify", db("bot").ref
 await expect("DENIED", "someone else says so", eve.ref("discover/caps/spotify").set(true));
 await expect("ALLOWED", "a visitor reads it", visitor.ref("discover/caps/spotify").once("value"));
 
+// What it costs: the database bills every byte it sends, and the library's
+// big collections (globalTracks, globalSongs, Discover's library: tens of MB)
+// were one request away for anyone. Each record, and each query the site
+// makes, stays public; a whole collection is the bot's alone.
+console.log("-- reading: one record or the site's queries, never a whole collection");
+await env.withSecurityRulesDisabled((ctx) => ctx.database().ref().update({
+  "globalTracks/1abc": { artist: "A", title: "T", song: "s1" }, "globalSongs/s1": { plays: 3 }, "globalWorks/w1": { versions: 1 },
+  "globalTrackRaws/1abc": { a: "A" }, "globalSongKeys/k1": "s1", "globalWorkKeys/k1": "w1",
+  "bpm/1_abc": { bpm: 120 }, "bpm/1_def": { bpm: 90 },
+  "users/dj1": { username: "dj1", status: true },
+  "discover/new": { tracks: [] }, "discover/lib/djs": { chris: { name: "Chris" } }, "discover/lib/artist/abba": { name: "ABBA" },
+  "discover/lib/songs/0": [["A", "T", 1, "abc", 3]], "discover/lib/onThisDay/12-02": [], "discover/play/1_abc": { cid: "abc" },
+  "discover/themes/index": { n1: { theme: "x" } }
+}));
+const guest = env.unauthenticatedContext().database();
+const reads = [
+  ["ALLOWED", "a track", (d) => d.ref("globalTracks/1abc").once("value")],
+  ["ALLOWED", "a song", (d) => d.ref("globalSongs/s1").once("value")],
+  ["ALLOWED", "a song's plays", (d) => d.ref("globalSongs/s1/plays").once("value")],
+  ["ALLOWED", "a work", (d) => d.ref("globalWorks/w1").once("value")],
+  ["DENIED", "all of globalTracks", (d) => d.ref("globalTracks").once("value")],
+  ["DENIED", "all of globalSongs", (d) => d.ref("globalSongs").once("value")],
+  ["DENIED", "all of globalWorks", (d) => d.ref("globalWorks").once("value")],
+  ["DENIED", "all of globalTrackRaws", (d) => d.ref("globalTrackRaws").once("value")],
+  ["DENIED", "all of globalSongKeys", (d) => d.ref("globalSongKeys").once("value")],
+  ["ALLOWED", "the most played songs", (d) => d.ref("globalSongs").orderByChild("plays").limitToLast(40).once("value")],
+  ["DENIED", "every song, by plays", (d) => d.ref("globalSongs").orderByChild("plays").once("value")],
+  ["DENIED", "thousands of songs, by plays", (d) => d.ref("globalSongs").orderByChild("plays").limitToLast(5000).once("value")],
+  ["ALLOWED", "a name claim", (d) => d.ref("nameClaim/bob").once("value")],
+  ["DENIED", "every name claim", (d) => d.ref("nameClaim").once("value")],
+  ["ALLOWED", "a song's tempo", (d) => d.ref("bpm/1_abc").once("value")],
+  ["ALLOWED", "songs near a tempo (Discover)", (d) => d.ref("bpm").orderByChild("bpm").startAt(117.5).endAt(122.49).once("value")],
+  ["DENIED", "every tempo", (d) => d.ref("bpm").once("value")],
+  ["DENIED", "every tempo, as one wide range", (d) => d.ref("bpm").orderByChild("bpm").startAt(0).endAt(400).once("value")],
+  ["ALLOWED", "a card", (d) => d.ref("cards/c1").once("value")],
+  ["ALLOWED", "someone's cards", (d) => d.ref("cards").orderByChild("owner").equalTo("eve").once("value")],
+  ["ALLOWED", "someone's latest cards", (d) => d.ref("cards").orderByChild("owner").equalTo("eve").limitToLast(12).once("value")],
+  ["ALLOWED", "the latest cards", (d) => d.ref("cards").limitToLast(12).once("value")],
+  ["DENIED", "every card", (d) => d.ref("cards").once("value")],
+  ["DENIED", "a thousand cards", (d) => d.ref("cards").limitToLast(1000).once("value")],
+  ["ALLOWED", "who's here", (d) => d.ref("users").orderByChild("status").equalTo(true).once("value")],
+  ["ALLOWED", "a name's owner", (d) => d.ref("users").orderByChild("username").equalTo("Bob").once("value")],
+  ["ALLOWED", "a profile", (d) => d.ref("users/bob").once("value")],
+  ["ALLOWED", "a profile's name", (d) => d.ref("users/bob/username").once("value")],
+  ["DENIED", "every member", (d) => d.ref("users").once("value")],
+  ["DENIED", "everyone who left", (d) => d.ref("users").orderByChild("status").equalTo(false).once("value")],
+  ["ALLOWED", "new releases", (d) => d.ref("discover/new").once("value")],
+  ["ALLOWED", "the DJs' list", (d) => d.ref("discover/lib/djs").once("value")],
+  ["ALLOWED", "an artist's page", (d) => d.ref("discover/lib/artist/abba").once("value")],
+  ["ALLOWED", "a song index chunk", (d) => d.ref("discover/lib/songs/0").once("value")],
+  ["ALLOWED", "on this day", (d) => d.ref("discover/lib/onThisDay/12-02").once("value")],
+  ["ALLOWED", "a Discover play", (d) => d.ref("discover/play/1_abc").once("value")],
+  ["ALLOWED", "theme nights", (d) => d.ref("discover/themes/index").once("value")],
+  ["DENIED", "all of Discover", (d) => d.ref("discover").once("value")],
+  ["DENIED", "the whole library", (d) => d.ref("discover/lib").once("value")],
+  ["DENIED", "every artist page", (d) => d.ref("discover/lib/artist").once("value")],
+  ["DENIED", "the whole song index", (d) => d.ref("discover/lib/songs").once("value")],
+  ["DENIED", "every Discover play", (d) => d.ref("discover/play").once("value")]
+];
+for (const [want, label, read] of reads) {
+  await expect(want, "visitor: " + label, read(guest));
+  await expect(want, "member: " + label, read(eve));
+}
+for (const path of ["globalTracks", "globalSongs", "globalWorks", "nameClaim", "bpm", "cards", "users", "discover", "discover/lib/artist", "discover/play"]) {
+  await expect("ALLOWED", "bot: all of " + path, db("bot").ref(path).once("value"));
+}
+
 await env.withSecurityRulesDisabled((ctx) => ctx.database().ref("banned/bob").set(true));
 await expect("DENIED", "someone suspended asks", bob().ref("importJobs/bob/-Nimp011").set(importJob()));
 

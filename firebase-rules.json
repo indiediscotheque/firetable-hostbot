@@ -167,9 +167,10 @@
       "$other": { ".validate": false }
     },
     "bpm": {
-      ".read": true,
+      ".read": "(auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true) || (query.orderByChild == 'bpm' && query.startAt != null && query.endAt != null && query.endAt - query.startAt <= 20)",
       ".indexOn": ["bpm"],
       "$track": {
+        ".read": true,
         ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
         ".validate": "$track.matches(/^[0-9]{1,2}_[A-Za-z0-9_-]{1,64}$/)"
       }
@@ -280,8 +281,9 @@
       }
     },
     "nameClaim": {
-      ".read": true,
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       "$uname": {
+        ".read": true,
         ".write": "auth.uid != null && root.child('banned/' + auth.uid).val() != true && (newData.val() == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true)",
         ".validate": "newData.isString() && $uname.matches(/^[0-9a-z_]{1,22}$/) && (!data.exists() || data.val() == newData.val() || !root.child('users/' + data.val() + '/username').isString() || root.child('users/' + data.val() + '/username').val().toLowerCase() != $uname)"
       }
@@ -409,10 +411,11 @@
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
     },
     "globalTracks": {
-      ".read": true,
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       ".indexOn": ["song"],
       "$trackid":{
+        ".read": true,
         "artist":{
           ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true || root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true",
           ".validate": "newData.isString() && newData.val().length <= 500"
@@ -424,33 +427,48 @@
       }
     },
     "globalTrackRaws": {
-      ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$id": { ".read": true }
     },
     "globalSongs": {
-      ".read": true,
+      ".read": "(auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true) || (query.orderByChild == 'plays' && query.limitToLast != null && query.limitToLast <= 50)",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
-      ".indexOn": ["plays"]
+      ".indexOn": ["plays"],
+      "$id": { ".read": true }
     },
     "globalWorks": {
-      ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$id": { ".read": true }
     },
     "globalSongKeys": {
-      ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$id": { ".read": true }
     },
     "globalWorkKeys": {
-      ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$id": { ".read": true }
     },
     "globalSongsMeta": {
       ".read": true,
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
     },
     "discover": {
-      ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$part": { ".read": true },
+      "lib": {
+        "$page": {
+          ".read": "$page != 'artist' && $page != 'genreYear' && $page != 'genre' && $page != 'dj' && $page != 'onThisDay' && $page != 'songs'",
+          "$one": { ".read": true }
+        }
+      },
+      "play": {
+        "$track": { ".read": true }
+      }
     },
     "discoverCache": {
       ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
@@ -496,9 +514,10 @@
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
     },
     "cards": {
-      ".read": true,
+      ".read": "(auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true) || (query.orderByChild == 'owner' && query.equalTo != null) || (query.limitToLast != null && query.limitToLast <= 50)",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
-      ".indexOn": ["owner"]
+      ".indexOn": ["owner"],
+      "$cardid": { ".read": true }
     },
     "cardCount": {
       ".read": true,
@@ -672,9 +691,10 @@
       }
     },
     "users": {
-      ".read": true,
+      ".read": "(auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true) || (query.orderByChild == 'status' && query.equalTo == true) || (query.orderByChild == 'username' && query.equalTo != null)",
       ".indexOn": ["status", "username"],
       "$uid": {
+        ".read": true,
         "status": {
           ".write": "auth.uid == $uid && (root.child('banned/' + auth.uid).val() != true || newData.val() == false)",
           ".validate": "newData.isBoolean()"

@@ -9,6 +9,12 @@
 # back (restarting the bot on it if needed) and skips that version until a
 # newer commit arrives. Nothing runs when nothing changed.
 #
+# An update that changes nothing the bot loads (tests, docs, the database
+# rules, CI, this script) is pulled without a restart: every restart
+# downloads the bot's working set from the database again (the play log's
+# last 70 days, the members, the grabs...), which the database bills, and
+# the room's master branch takes many such merges a day.
+#
 # Set up once on the server:   bash scripts/auto-update.sh --install
 # Turn off:                     bash scripts/auto-update.sh --uninstall
 # Update right now:             bash scripts/auto-update.sh
@@ -104,6 +110,12 @@ main() {
     install_deps || rollback "installing the dependencies failed"
   fi
 
+  if [ "$deps_changed" = 0 ] && ! runtime_changed "$old" "$new"; then
+    log "updated to ${new:0:7} without restarting $PM2_NAME (nothing it loads changed): $(git log -1 --format=%s)"
+    rm -f "$STATE.skip" "$STATE.msg"
+    return 0
+  fi
+
   node --check app.js >> "$LOG" 2>&1 || rollback "app.js has a syntax error"
   deps_load >> "$LOG" 2>&1 || rollback "a dependency is missing or won't load"
 
@@ -132,6 +144,14 @@ main() {
     log "updated to ${new:0:7} and restarted $PM2_NAME (healthy after ${HEALTH_WAIT}s): $(git log -1 --format=%s)"
   fi
   rm -f "$STATE.skip" "$STATE.msg"
+}
+
+# Did anything the running bot loads change between two commits? Tests, docs,
+# CI, the database rules (published separately), editor settings and this
+# script don't count; everything else does (app.js, lib/, tools/: lib/gts.js
+# loads tools/history/placeholders).
+runtime_changed() {
+  git diff --name-only "$1" "$2" | grep -vqE '^(test/|\.github/|scripts/|[^/]*\.md$|firebase-rules\.json$|firebase\.json$|eslint\.config\.mjs$|jsconfig\.json$|\.gitignore$)'
 }
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }

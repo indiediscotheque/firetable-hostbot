@@ -71,6 +71,12 @@ var configs = {
   databaseURL: process.env.FIREBASE_DB
 };
 firebase.initializeApp(configs);
+// Nothing goes to the database until the bot has signed in: its listeners are
+// attached as this file loads, and the rules keep whole collections (every
+// member, every name claim, the library) for the bot alone, so a listener sent
+// before the sign-in would be refused, and stay refused. They wait, queued,
+// and go with the bot's credentials (onAuthStateChanged below).
+firebase.database().goOffline();
 
 // The database's clock, as the site uses it (ftapi.now()). Song start times
 // are stamped with it so every listener's position, the beat and the
@@ -193,6 +199,7 @@ var loadRoom = function() {
 var starting = false;
 firebase.auth().onAuthStateChanged(function(user) {
   if (!user) return;
+  firebase.database().goOnline();
   botid = user.uid;
   console.log("signed in as " + botid);
   var ref0 = firebase.database().ref("users/" + user.uid + "/status");
@@ -209,23 +216,8 @@ firebase.auth().onAuthStateChanged(function(user) {
   botLock.acquire().then(start);
 });
 
-// A user id from a name ("@name" works too), matching the exact name first,
-// then in any case ("boss" finds "Boss"), then a user id itself.
-var uidLookup = function(name) {
-  name = String(name || "").trim().replace(/^@/, "");
-  if (!name) return false;
-  var lower = name.toLowerCase();
-  /** @type {string|false} */
-  var exact = false;
-  /** @type {string|false} */
-  var anyCase = false;
-  for (var key in users) {
-    if (!users.hasOwnProperty(key) || !users[key] || typeof users[key].username !== "string") continue;
-    if (users[key].username == name) exact = key;
-    else if (!anyCase && users[key].username.toLowerCase() == lower) anyCase = key;
-  }
-  return exact || anyCase || (users[name] ? name : false);
-};
+// A user id from a name ("@name" works too): lib/text.js uidByName
+var uidLookup = function(name) { return text.uidByName(users, name); };
 
 // Usernames are unique whatever their case, through lowercase name claims
 // (nameClaim/<lowercase name> = uid). This gives every existing username its

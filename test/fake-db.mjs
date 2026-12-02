@@ -1,10 +1,12 @@
 // An in-memory Realtime Database with the queries the publisher uses.
 // `reads` lists every path read with once() and `writes` every path written,
-// so tests can check what a job would cost; listeners (on) see later writes.
+// so tests can check what a job would cost (`fetched`: how many entries each
+// query's once() sent); listeners (on) see later writes.
 export function fakeDb(data) {
   const root = { v: data };
   const reads = [];
   const writes = [];
+  const fetched = [];
   const listeners = [];
   const parts = (p) => String(p || "").split("/").filter(Boolean);
   const get = (p) => parts(p).reduce((o, k) => (o && typeof o === "object" ? o[k] : undefined), root.v) ?? null;
@@ -40,6 +42,7 @@ export function fakeDb(data) {
         .sort((a, b) => (a[1][q.child] < b[1][q.child] ? -1 : a[1][q.child] > b[1][q.child] ? 1 : 0));
       if (q.last) list = list.slice(-q.last);
       if (q.first) list = list.slice(0, q.first);
+      fetched.push({ p, n: list.length });
       return snapOf(parts(p).pop(), list, true);
     },
     // child events on a path's children (and a query's), from now on
@@ -98,5 +101,5 @@ export function fakeDb(data) {
       return { key };
     }
   });
-  return { ref, get, reads, writes };
+  return { ref, get, reads, writes, fetched };
 }

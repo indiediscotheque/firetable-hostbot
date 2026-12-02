@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "module";
 
 const require = createRequire(import.meta.url);
-const { splitTags, fitChat, md5, CHAT_MAX_LENGTH } = require("../lib/text.js");
+const { splitTags, fitChat, md5, uidByName, CHAT_MAX_LENGTH } = require("../lib/text.js");
 
 test("splitTags splits on the first ' - ' and keeps the rest of the title", () => {
   assert.deepEqual(splitTags("Artist - Song"), ["Artist", "Song"]);
@@ -1725,4 +1725,14 @@ test("mentions: no reply filed to yourself, the bot, a message gone, a bad id, o
   for (const replyTo of ["mine", "bots", "gone", "a/b", 7, "cys"]) await f.m.file("r" + replyTo, { id: "ann", txt: "hm", time: 5, replyTo }, "Ann");
   await f.m.file("cmd", { id: "ann", txt: "!skip", botCmd: true, replyTo: "cys" }, "Ann");
   assert.deepEqual(f.pushed, []);
+});
+
+test("uidByName: the exact name first, then any case, then a user id; @ and spaces ignored", () => {
+  const users = { u1: { username: "Boss" }, u2: { username: "boss" }, u3: { username: "Eve" }, u4: {} };
+  assert.equal(uidByName(users, "boss"), "u2");
+  assert.equal(uidByName(users, "BOSS"), "u1");
+  assert.equal(uidByName(users, " @eve "), "u3");
+  assert.equal(uidByName(users, "u4"), "u4");
+  assert.equal(uidByName(users, "nobody"), false);
+  assert.equal(uidByName(users, ""), false);
 });
