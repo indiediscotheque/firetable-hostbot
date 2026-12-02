@@ -452,6 +452,14 @@
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       "$id": { ".read": true }
     },
+    "globalNameRefs": {
+      ".read": "auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true"
+    },
+    "globalNameRefsMeta": {
+      ".read": "auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true"
+    },
     "globalSongsMeta": {
       ".read": true,
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
