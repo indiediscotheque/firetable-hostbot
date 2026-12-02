@@ -432,7 +432,7 @@ test("the chart after each song reads no play log, and an unchanged chart isn't 
   const base = db.reads.filter((p) => p === "playLog").length;
   await d.refreshPeriod("week");
   const reads = () => db.reads.filter((p) => p === "playLog").length - base;
-  const chartWrites = () => db.writes.filter((p) => p.startsWith("discover/charts/week/")).length;
+  const chartWrites = () => db.sent.filter((w) => w.paths.some((p) => p.startsWith("discover/charts/week/"))).length;
   assert.equal(reads(), 0, "the window answers for this week and last");
   const written = chartWrites();
   assert.equal(written, 2, "last week finished, this week's made");
@@ -445,6 +445,9 @@ test("the chart after each song reads no play log, and an unchanged chart isn't 
   now += 60000;
   await d.refreshPeriod("week");
   assert.equal(chartWrites(), written + 1, "a new play: the week's chart again");
+  const last = db.sent[db.sent.length - 1];
+  assert.ok(last.paths.every((p) => !/^discover\/charts\/week\/[^/]+$/.test(p)), "only the parts that changed: " + last.paths.join(", "));
+  assert.ok(last.paths.some((p) => /^discover\/charts\/week\/2026-W45\/rows\//.test(p)));
   assert.deepEqual(db.get("discover/charts/week/2026-W45").rows.map((r) => r.key + ":" + r.plays), ["B:2", "A:1"]);
   assert.equal(reads(), 0);
 });

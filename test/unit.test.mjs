@@ -1041,14 +1041,17 @@ test("the stage summary: who's in the room and at the table, the song's looks, n
   assert.equal(await pub.flush(), true);
   assert.equal(db.get("stage/theme"), "Italo");
   assert.equal(db.get("stage/deck/0/n"), "ana");
-  const n = db.writes.filter((p) => p === "stage").length;
+  const stageWrites = () => db.sent.filter((w) => w.paths.some((p) => p === "stage" || p.startsWith("stage/")));
+  const n = stageWrites().length;
   users.dj2.idle = { isIdle: true }; // a change the stage doesn't show
   pub.changed();
   assert.equal(await pub.flush(), false, "nothing it shows changed: nothing sent");
   users.dj2.status = false;
   assert.equal(await pub.flush(), true);
   assert.equal(db.get("stage/online"), 1);
-  assert.equal(db.writes.filter((p) => p === "stage").length, n + 1);
+  assert.equal(stageWrites().length, n + 1);
+  assert.deepEqual(stageWrites()[n].paths, ["stage/online"], "only what changed is sent");
+  assert.equal(db.get("stage/deck/0/n"), "ana", "the rest is as it was");
 });
 
 test("the stage summary: the room's avatar style and each DJ's own Bouletmaton", async () => {
@@ -1070,10 +1073,11 @@ test("the stage summary: the room's avatar style and each DJ's own Bouletmaton",
   const { fakeDb } = await import("./fake-db.mjs");
   const db = fakeDb({ table: [{ id: "dj1" }], roomSettings: { avatarStyle: "bouletmaton" } });
   const realRef = db.ref.bind(db);
+  const refuses = (val) => !!(val && (val.style || (val.deck || []).some((d) => d.bm)));
   db.ref = (path) => {
     const r = realRef(path);
-    if (path !== "stage") return r;
-    return Object.assign({}, r, { set: (val) => (val.style || val.deck.some((d) => d.bm)) ? Promise.reject(new Error("PERMISSION_DENIED")) : r.set(val) });
+    if (path) return r;
+    return Object.assign({}, r, { update: (u) => refuses(u.stage) || Object.keys(u).some((k) => /^stage\/(style|deck\/\d+\/bm)/.test(k)) ? Promise.reject(new Error("PERMISSION_DENIED")) : r.update(u) });
   };
   const logs = [];
   const pub = createStage({ db, users: () => users, delay: 1000, log: (m) => logs.push(m) });
