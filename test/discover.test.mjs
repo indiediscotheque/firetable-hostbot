@@ -381,6 +381,46 @@ test("the day's archive read downloads only what's older than the window", async
   assert.equal(db0.db.get("discover/charts/year/2026").plays, 5, "the chart still counts all five");
 });
 
+test("with the window on disk, the day's older plays come from disk: each day downloads only the day that left the window", async () => {
+  const fs = require("fs"), os = require("os"), path = require("path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ft-archive-"));
+  const file = path.join(dir, "playlog-window.json");
+  const D = 86400000;
+  let now = local(2026, 12, 20);
+  const playLog = {};
+  // one play a day for 300 days: 70 in the window, 230 older
+  for (let i = 1; i <= 300; i++) playLog["p" + String(i).padStart(3, "0")] = play("S" + (i % 7), now - i * D + 3600000);
+  const db0 = setup({ playLog }, { now: () => now });
+  const db = db0.db;
+  const sent = () => db.fetched.filter((f) => f.p === "playLog").reduce((n, f) => n + f.n, 0);
+  const day = async () => {
+    const win = discover.playLogWindow(db, { now: () => now, file }); // a restart each day: the worst case
+    const { d } = setup({}, { db, now: () => now, playLog: win });
+    await win.ready;
+    const before = sent();
+    await Promise.all([d.refreshPeriod("year"), d.refreshThemes(24 * 400), d.refreshFires()]);
+    return { older: sent() - before, d };
+  };
+  const first = await day();
+  assert.ok(first.older >= 200, "the first day reads the older plays: " + first.older);
+  const plays = db.get("discover/charts/year/2026").plays;
+  assert.ok(fs.existsSync(path.join(dir, "playlog-archive.json")), "and keeps them beside the window's copy");
+
+  now += D;
+  const second = await day();
+  assert.ok(second.older <= 2, "the next day reads only the day that left the window: " + second.older);
+  assert.equal(db.get("discover/charts/year/2026").plays, plays, "the same chart");
+
+  // an unreadable copy: read whole again, and saved again
+  fs.writeFileSync(path.join(dir, "playlog-archive.json"), "{oops");
+  now += D;
+  const third = await day();
+  assert.ok(third.older >= 200, "unreadable: read whole: " + third.older);
+  now += D;
+  assert.ok((await day()).older <= 2, "and kept again");
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test("the chart after each song reads no play log, and an unchanged chart isn't sent again", async () => {
   let now = local(2026, 11, 5);
   const playLog = { p0: play("A", local(2026, 10, 28)), p1: play("A", local(2026, 11, 3)), p2: play("B", local(2026, 11, 4)) };
