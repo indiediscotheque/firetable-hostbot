@@ -547,13 +547,15 @@ const scenarios = {
       "the copy on the decks shows its new tags (" + JSON.stringify(st.tagUpdate) + ")");
     const notes = Object.values((st.notices || {}).boss || {}).map((n) => n.txt);
     check(notes.some((t) => /fixed 1 other copy of "POOLSIDE - Harvest Moon", and wrote POOLSIDE as Poolside on 2 more songs/.test(t)), "the mod hears what else was fixed (" + JSON.stringify(notes) + ")");
-    // !fixtags spreads too, from the library as the last fix left it
+    // !fixtags spreads too, from the name index the last fix built
     await say("boss", "!fixtags POOLSIDE - Harvest Moon");
     await sleep(2500);
     st = await get("/");
     check(["1ytfix", "1ytother"].every((k) => st.globalTracks[k].artist === "POOLSIDE") && st.globalTracks["1ytguest"].title === "Song (POOLSIDE Remix)",
       "!fixtags respells the artist everywhere too");
     check(said(st).some((t) => /Tags: also .*wrote Poolside as POOLSIDE/.test(t)), "and says so in chat");
+    check(/name index built/.test(p.out) && /from the whole library\)/.test(p.out) && /from the name index, \d+ records\)/.test(p.out) && st.globalNameRefs && st.globalNameRefs.poolside,
+      "the first fix reads the whole library and builds the name index; the next reads only the artist's records");
     await healthy(p);
     return p;
   },
