@@ -562,7 +562,7 @@
     },
     "queues": {
       "$uid": {
-        ".read": "(($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true) || root.child('sharedLists/' + $uid + '/0').exists()",
+        ".read": "root.child('sharedLists/' + $uid + '/0').exists() || (auth != null && ($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true)",
         ".write": "($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
         ".indexOn": ["cid", "flagged/date"],
         "$track": {
