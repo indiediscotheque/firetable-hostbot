@@ -177,6 +177,27 @@ YouTube is checked with one direct call to the YouTube Data API (`videos.list`, 
 - `!weather 48909` or `!weather phoenix az` (the state spelled out works too, and so do cities abroad: `!weather london`, `!weather toronto, ontario`): the weather now, with any National Weather Service alerts there. Add `tomorrow`, `hourly` (the next half day) or `week` at either end (`!weather week 48909`, `!weather phoenix arizona tomorrow`), and `c` or `f` to change the units (°F in the US, °C elsewhere). On its own, `!weather` uses the last place you asked about. `!forecast` is the week, `!wx` the same as `!weather`. Forecasts come from Open-Meteo, places from its geocoding (ZIP codes it doesn't list from Zippopotam.us): no keys. Places and forecasts are cached for 10 minutes (`lib/weather.js`, `lib/places.js`).
 - `!ytmusic`: how the last sync of the bot's YOUTUBE MUSIC playlist went, or what it's doing now (see [the YOUTUBE MUSIC playlist](#the-youtube-music-playlist)). `!ytsync` (mods) runs one now.
 
+## moderation and the decks
+Mods keep the room safe from the site's Mod tab and user cards, the bot's commands, and the database rules, which refuse what isn't allowed whatever sends it. Mods, supermods and the bot are never held back by any of it. Needs the latest `firebase-rules.json` published; until then the log says once what it couldn't read and nothing changes.
+
+**Enforced by the database rules** (the site says why before sending, so these refusals are only a backstop):
+- **Mute** (`muted/<uid>`: `{until, by, at}`, up to a week; set by mods on the site, never on a mod): no chat, reactions or typing until `until`. Unmuting sets `until` to now. A muted member can still hop on and off the decks (the site's buttons send `!addme` / `!removeme`, which are hidden bot commands). The bot tells the person privately when they're muted and unmuted, and clears expired mutes.
+- **Slow mode** (`roomSettings/slowSeconds`, 0 to 600): a member's message must arrive with `lastChat/<uid>` set to now in the same write, at least that many seconds after their last one.
+- **New accounts wait** (`roomSettings/newAccountMinutes`, up to a week): an account can't chat, or hop on the decks, until it's that old (`users/<uid>/joined`, which the site saves once; an account without it counts as new).
+- **Links from mods only** (`roomSettings/linksModsOnly`): a member's message with a link is refused, except a GIF from the site's picker sent on its own (a single `static.klipy.com` or Giphy media link).
+
+**Run by the bot** (`lib/moderation.js`, `lib/decks.js`):
+- **Word filter** (`modSettings/words`, mods only: one a line, `word*` for any word starting so, `#` for notes): a member's message with one is hidden at once (its feed entry's `hidden`), and its sender is told privately. Look-alike spellings (`b4dw0rd`), accents and stretched letters are caught too. A filtered command does nothing.
+- `!lock` / `!unlock` (mods; `roomSettings/decksLocked`): while locked, only mods and resident DJs (`users/<uid>/resident`, set by mods on the site) can hop on. Mods can still `!add` anyone.
+- `!move name 2` (mods): put someone at that place in the waitlist (1 is next; `top` and `last` work too).
+- `!maxlength 10` / `!maxlength off` (mods; anyone can ask with `!maxlength`; `roomSettings/maxSongMinutes`, up to 180): a longer track is passed over. It goes to the bottom of the DJ's list, unflagged, the DJ is told once a turn, and their next track plays. After five long ones in a row the decks move on.
+- Someone muted, or newer than the wait, can only run the commands that take them off the decks (and, if muted, `!addme`): nothing that makes the bot talk.
+
+**The mod log** (`modLog/`, readable by mods): every mod action, with who did it and when. The site writes its own in the same write as the action (mutes, slow mode and the other settings, the word list, resident DJs, hidden messages, suspensions, mods made); the rules check who wrote it and when, and nobody can change or delete an entry. The bot adds `!lock`, `!unlock`, `!move`, `!maxlength`, a mod's `!skip` of someone else's track, `!remove`, `!add` and the word filter's hits. Entries older than 90 days are deleted.
+
+## shared playlists
+A member can share one of their playlists by link from the site: `sharedLists/<uid>/<list id>` (the Default list is `0`) holds when they shared it. While it's there, anyone, signed in or not, can read that one list (`playlists/<uid>/<id>` or `queues/<uid>`), but nothing else of theirs; deleting it stops sharing. The bot doesn't read it.
+
 ## play history
 `tools/history` joins ADAM's every play (its export, the ADAM DATA sheet), the room's database and Last.fm into one history of every play since the room began. Every spelling and upload of a song counts as one track, and the room gets true first plays (back past 2023, to its first play) and its own play counts. It runs as a GitHub Action (Actions → **Play history**: weekly, or by hand with a preview first) or from the command line; see [tools/history/README.md](tools/history/README.md). Publishing refuses to replace a better history (fewer tracks or plays than last time, mass tag changes).
 
@@ -438,6 +459,9 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | module | what it does |
 |---|---|
 | `lib/commands.js` | the chat commands: who said what and what may run, then each command by name from its group in `lib/commands/`: `lineup.js` (the decks and the waitlist), `room.js` (theme, lights, screen, fires, dance), `cards.js`, `tracks.js` (flags, tempo, tags, plays) and `services.js` (the background jobs by hand) |
+| `lib/moderation.js` | the word filter, mute notices, what someone muted or new may run, and the mod log |
+| `lib/decks.js` | locked decks, `!move`, and the track length limit |
+| `lib/fires.js` | 🔥/🌧 on the playing song, and `songFires` for the live stage |
 | `lib/bus.js` | catching the bus: after the next song, after a number of songs (`!removeafter 3`), or at a time (`!leavein 45`, `!removeafter 45m`), and who may set it for whom |
 | `lib/gts.js` | the global tag system: each upload linked to its track, and mods' tag fixes spread |
 | `lib/diff-paths.js` | a value published again and again written as the parts that changed (the week's chart, theme nights, the stage summary) |

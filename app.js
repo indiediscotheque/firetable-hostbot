@@ -432,72 +432,12 @@ var updateLimit = function() {
 };
 
 
-// 🔥/🌧 on the playing song. The count of 🔥 (one per person, 🌧 takes theirs
-// back) is published as songFires {started, count}, readable by anyone, for
-// the site's live stage for other sites (firetable-user embed/stage/), which
-// can't read the members-only chat; it ignores a count for another song.
-var firelevel = {
-  hot: function(id, name) {
-    firelevel.fires[id] = true;
-    firelevel.storms[id] = false;
-    firelevel.publish();
-    var fires = firelevel.size(firelevel.fires);
-    var storms = firelevel.size(firelevel.storms);
-    var level = fires - storms;
-    if (level <= 0) {
-      talk(name + " thinks this track is h0t... doesn't seem very hot...");
-    } else if (level == 1) {
-      talk(name + " thinks this track is h0t! A small fire has started.");
-    } else if (level <= 7) {
-      talk(name + " thinks this track is h0t! Fire is burnin' :chart_with_upwards_trend:");
-    } else {
-      talk(name + " thinks this track is h0t! FIRE LEVEL IS OFF THE CHARTS. CHARTS ON FIRE!");
-    }
-  },
-  storm: function(id, name) {
-    firelevel.fires[id] = false;
-    firelevel.storms[id] = true;
-    firelevel.publish();
-    var fires = firelevel.size(firelevel.fires);
-    var storms = firelevel.size(firelevel.storms);
-    var level = fires - storms;
-    if (level >= 4) {
-      talk(name + " is trying to put out the DJ's fire... doesn't seem to matter...");
-    } else if (level >= 1) {
-      talk(name + " is trying to put out the DJ's fire... maybe this track isn't so hot afterall...");
-    } else if (level == 0) {
-      talk("fire is out. thanks " + name);
-    } else if (level == -1) {
-      talk("this track has caused a storm to form around " + name + ". hard to start a fire with all this rain...");
-    } else if (level >= -5) {
-      talk("the storm has expanded with the help of " + name + ". certainly not a h0t track.");
-    } else {
-      talk(":rotating_light: :warning: SEVERE WEATHER ALERT. STAY FAR AWAY FROM THIS TRACK.");
-    }
-  },
-  clear: function() {
-    firelevel.fires = {};
-    firelevel.storms = {};
-    writeRoomState({ songFires: null });
-  },
-  publish: function() {
-    if (!song || !song.started || song.cid == 0) return;
-    writeRoomState({ songFires: { started: song.started, count: firelevel.size(firelevel.fires) } });
-  },
-  fires: {},
-  storms: {},
-  size: function(obj) {
-    var size = 0;
-    for (var key in obj) {
-      if (obj.hasOwnProperty(key)) {
-        if (obj[key]) {
-          size++;
-        }
-      }
-    }
-    return size;
-  }
-};
+// 🔥/🌧 on the playing song, published as songFires for the embedded stage (lib/fires.js)
+var firelevel = require("./lib/fires").createFirelevel({
+  talk: function(txt) { return talk(txt); },
+  song: function() { return song; },
+  writeRoomState: function(values) { return writeRoomState(values); }
+});
 
 var newMusicCheck = function(data) {
   var daysAgo;
@@ -674,6 +614,7 @@ var applyArtworkColors = function(seq, image) {
 // listRef/track are the DJ's own list and entry, so a skip that lands while
 // this runs can't put the track back into someone else's list.
 var beginSong = function(seq, listRef, key, track, songInfo) {
+  if (decks.overLimit(listRef, key, track, songInfo)) return; // longer than the room allows: their next one
   songLoading = false;
   if (!songInfo.image) songInfo.image = "img/idlogo.png";
   var totalseconds = songInfo.duration;
@@ -2024,6 +1965,12 @@ var mentions = require("./lib/mentions").createMentions({
 });
 setInterval(mentions.prune, 6 * 60 * 60 * 1000);
 
+// The word filter, mute notices, who may run what while restricted, the mod log (lib/moderation.js)
+var moderation = require("./lib/moderation").createModeration({
+  db: function() { return firebase.database(); }, users: function() { return users; }, botid: function() { return botid; },
+  serverNow: serverNow, notify: function(uid, txt, opts) { return notify(uid, txt, opts); }
+});
+
 // One chat message: a command, a 🔥/🌧 or a theme vote. An error in a command
 // is logged and that command is dropped; it never takes the bot down.
 var lookupChatData = function(chatID, callback) {
@@ -2072,6 +2019,8 @@ var room = {
   get swaps() { return swaps; },
   get socialTrigger() { return socialTrigger; },
   get firelevel() { return firelevel; },
+  get moderation() { return moderation; },
+  get decks() { return decks; },
   get updateWaitlist() { return updateWaitlist; },
   get updateThings() { return updateThings; },
   get updateLimit() { return updateLimit; },
@@ -2135,6 +2084,11 @@ var room = {
   get CHAT_MAX_AGE() { return CHAT_MAX_AGE; }
 };
 var bus = require("./lib/bus").createBus(room);
+// Locked decks, !move, the track length limit (lib/decks.js)
+var decks = require("./lib/decks").createDecks(room, {
+  db: function() { return firebase.database(); }, moderation: function() { return moderation; }, moveToBottom: moveToBottom,
+  retrySameDJ: retrySameDJ, nextSong: function(noPrevPlay) { return nextSong(noPrevPlay); }, endOfSet: function(dj, t, p) { return bus.endOfSet(dj, t, p); }
+});
 var handleChat = require("./lib/commands").createCommands(room).handleChat;
 
 var chatReady = false;
@@ -2156,6 +2110,7 @@ var markChatReady = function() {
   mentions.prune();
   push.init();
   bus.start();
+  moderation.start();
 };
 
 var chatFeedRef = firebase.database().ref("chatFeed");

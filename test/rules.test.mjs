@@ -553,6 +553,113 @@ for (const path of ["globalTracks", "globalSongs", "globalWorks", "nameClaim", "
   await expect("ALLOWED", "bot: all of " + path, db("bot").ref(path).once("value"));
 }
 
+// ── Moderation: mute, slow mode, the new-account wait, links, the mod log ──
+const NOW = Date.now();
+await env.withSecurityRulesDisabled((ctx) => ctx.database().ref().update({
+  "users/nora": { username: "nora", joined: NOW }, "users/olda": { username: "olda", joined: NOW - 86400000 },
+  "users/mute1": { username: "mute1", joined: NOW - 86400000 }, "users/res": { username: "res" }
+}));
+const chatAs = (who, id, data) => atomicChat(who, id, "f" + id, data);
+console.log("-- moderation: mute");
+await expect("DENIED", "member mutes someone", eve.ref("muted/mute1").set({ until: NOW + 600000, by: "eve", at: TS }));
+await expect("DENIED", "mod mutes a supermod", db("mod1").ref("muted/boss").set({ until: NOW + 600000, by: "mod1", at: TS }));
+await expect("DENIED", "mod mutes in someone else's name", db("mod1").ref("muted/mute1").set({ until: NOW + 600000, by: "boss", at: TS }));
+await expect("DENIED", "mute for more than a week", db("mod1").ref("muted/mute1").set({ until: NOW + 8 * 86400000, by: "mod1", at: TS }));
+await expect("DENIED", "mute with an extra field", db("mod1").ref("muted/mute1").set({ until: NOW + 600000, by: "mod1", at: TS, junk: 1 }));
+await expect("ALLOWED", "mod mutes a member for 10 minutes", db("mod1").ref("muted/mute1").set({ until: NOW + 600000, by: "mod1", at: TS }));
+await expect("ALLOWED", "the muted member reads their own mute", db("mute1").ref("muted/mute1").once("value"));
+await expect("DENIED", "a member reads someone's mute", eve.ref("muted/mute1").once("value"));
+await expect("DENIED", "a member reads every mute", eve.ref("muted").once("value"));
+await expect("ALLOWED", "a mod reads every mute", db("mod1").ref("muted").once("value"));
+await expect("DENIED", "muted: chat", chatAs("mute1", "m1"));
+await expect("DENIED", "muted: react", db("mute1").ref("chatData/bobmsg/reactions/fire/mute1").set(true));
+await expect("DENIED", "muted: typing", db("mute1").ref("typing/mute1").set({ name: "mute1", at: TS }));
+await expect("DENIED", "muted: unmute yourself", db("mute1").ref("muted/mute1").remove());
+await expect("ALLOWED", "muted: a bot command (hidden from chat)", chatAs("mute1", "m2", { txt: "!removeme", botCmd: true }));
+await expect("DENIED", "a bot command that isn't one", chatAs("mute1", "m3", { txt: "hello everyone", botCmd: true }));
+await expect("ALLOWED", "mod unmutes (until now)", db("mod1").ref("muted/mute1").set({ until: TS, by: "mod1", at: TS }));
+await expect("ALLOWED", "unmuted: chat again", chatAs("mute1", "m4"));
+await expect("ALLOWED", "the bot clears an old mute", db("bot").ref("muted/mute1").remove());
+
+console.log("-- moderation: room settings");
+await expect("DENIED", "member turns on slow mode", eve.ref("roomSettings/slowSeconds").set(30));
+await expect("DENIED", "slow mode of an hour", db("mod1").ref("roomSettings/slowSeconds").set(3600));
+await expect("DENIED", "mod locks the decks without the bot", db("mod1").ref("roomSettings/decksLocked").set(true));
+await expect("DENIED", "mod sets the song length cap without the bot", db("mod1").ref("roomSettings/maxSongMinutes").set(10));
+await expect("ALLOWED", "bot locks the decks and caps song length", db("bot").ref("roomSettings").update({ decksLocked: true, maxSongMinutes: 10 }));
+await expect("ALLOWED", "mod sets slow mode, the new-account wait and links from mods only",
+  db("mod1").ref("roomSettings").update({ slowSeconds: 30, newAccountMinutes: 10, linksModsOnly: true }));
+
+console.log("-- moderation: slow mode");
+const slowChat = (who, id, data) => db(who).ref().update({
+  ["chatData/" + id]: Object.assign({ id: who, name: who, txt: "hello", time: TS, feedID: "f" + id }, data),
+  ["chatFeed/f" + id]: { chatID: id }, ["lastChat/" + who]: TS
+});
+await expect("DENIED", "slow mode: a message without saying when", chatAs("olda", "s1"));
+await expect("ALLOWED", "slow mode: first message", slowChat("olda", "s2"));
+await expect("DENIED", "slow mode: another one straight away", slowChat("olda", "s3"));
+await expect("DENIED", "slow mode: clear your own clock", db("olda").ref("lastChat/olda").remove());
+await expect("DENIED", "slow mode: someone else's clock", eve.ref("lastChat/olda").set(TS));
+await expect("ALLOWED", "slow mode: a bot command straight away", chatAs("olda", "s4", { txt: "!bus", botCmd: true }));
+await expect("ALLOWED", "slow mode: mods aren't slowed", chatAs("mod1", "s5"));
+await expect("ALLOWED", "slow mode: the bot isn't slowed", chatAs("bot", "s6"));
+await env.withSecurityRulesDisabled((ctx) => ctx.database().ref("lastChat/olda").set(NOW - 31000));
+await expect("ALLOWED", "slow mode: after the wait", slowChat("olda", "s7"));
+await env.withSecurityRulesDisabled((ctx) => ctx.database().ref("roomSettings/slowSeconds").set(0));
+
+console.log("-- moderation: new accounts and links");
+await expect("DENIED", "new account: chat", chatAs("nora", "n1"));
+await expect("DENIED", "account with no join date: chat", chatAs("res", "n2"));
+await expect("ALLOWED", "new account: a bot command", chatAs("nora", "n3", { txt: "!addme", botCmd: true }));
+await expect("DENIED", "new account: backdate the join date", db("nora").ref("users/nora/joined").set(1));
+await expect("ALLOWED", "older account: chat", chatAs("olda", "n4"));
+for (const [i, txt] of ["see https://example.com", "www.example.com", "go to spam.ru now", "example.com"].entries()) {
+  await expect("DENIED", "links from mods only: " + txt, chatAs("olda", "l" + i, { txt }));
+}
+await expect("ALLOWED", "links from mods only: words with dots", chatAs("olda", "l5", { txt: "ok... node.js and v1.2 are fine" }));
+await expect("ALLOWED", "links from mods only: a GIF from the picker", chatAs("olda", "l6", { txt: "https://static.klipy.com/ii/abc/14/af/3c2Tqd1S.gif" }));
+await expect("DENIED", "links from mods only: a GIF with words after it", chatAs("olda", "l7", { txt: "https://static.klipy.com/a.gif https://evil.example" }));
+await expect("ALLOWED", "links from mods only: a mod's link", chatAs("mod1", "l8", { txt: "https://example.com" }));
+await env.withSecurityRulesDisabled((ctx) => ctx.database().ref("roomSettings").update({ newAccountMinutes: 0, linksModsOnly: false }));
+await expect("ALLOWED", "settings off: new account chats, with a link", chatAs("nora", "n5", { txt: "https://example.com" }));
+
+console.log("-- moderation: words, residents and the mod log");
+await expect("DENIED", "member reads the word filter", eve.ref("modSettings/words").once("value"));
+await expect("DENIED", "member sets the word filter", eve.ref("modSettings/words").set("x"));
+await expect("ALLOWED", "mod sets the word filter", db("mod1").ref("modSettings/words").set("badword\nworse*"));
+await expect("ALLOWED", "bot reads the word filter", db("bot").ref("modSettings/words").once("value"));
+await expect("DENIED", "member makes themselves a resident DJ", eve.ref("users/eve/resident").set(true));
+await expect("ALLOWED", "mod makes someone a resident DJ", db("mod1").ref("users/res/resident").set(true));
+await expect("ALLOWED", "the bot hides a message", db("bot").ref("chatFeed/f1/hidden").set(true));
+const modLogEntry = (by, extra) => Object.assign({ act: "mute", by, at: TS, who: "mute1", name: "mute1", detail: "10 minutes" }, extra);
+await expect("DENIED", "member writes the mod log", eve.ref("modLog/e1").set(modLogEntry("eve")));
+await expect("DENIED", "member reads the mod log", eve.ref("modLog").once("value"));
+await expect("DENIED", "mod logs in someone else's name", db("mod1").ref("modLog/e2").set(modLogEntry("boss")));
+await expect("DENIED", "mod backdates the log", db("mod1").ref("modLog/e3").set(modLogEntry("mod1", { at: 1 })));
+await expect("ALLOWED", "mod logs a mute", db("mod1").ref("modLog/e4").set(modLogEntry("mod1")));
+await expect("DENIED", "mod rewrites the log", db("mod1").ref("modLog/e4/detail").set("nothing happened"));
+await expect("DENIED", "mod deletes from the log", db("mod1").ref("modLog/e4").remove());
+await expect("ALLOWED", "mod reads the log", db("mod1").ref("modLog").orderByChild("at").limitToLast(50).once("value"));
+await expect("ALLOWED", "bot logs a mod's command and prunes the log", db("bot").ref("modLog/e5").set(modLogEntry("mod1", { act: "lock", at: NOW - 1000 })).then(() => db("bot").ref("modLog/e5").remove()));
+
+console.log("-- shared playlists");
+await env.withSecurityRulesDisabled((ctx) => ctx.database().ref().update({
+  "playlists/eve/-Pl1": { name: "Mine", list: { t1: { type: 1, cid: "abc", name: "A - B" } } },
+  "playlists/eve/-Pl2": { name: "Private", list: { t1: { type: 1, cid: "abc", name: "A - B" } } },
+  "queues/eve/t1": { type: 1, cid: "abc", name: "A - B" }
+}));
+await expect("DENIED", "visitor: a playlist that isn't shared", guest.ref("playlists/eve/-Pl1").once("value"));
+await expect("DENIED", "share someone else's playlist", bob().ref("sharedLists/eve/-Pl1").set(TS));
+await expect("DENIED", "a share that isn't a time", eve.ref("sharedLists/eve/-Pl1").set("yes"));
+await expect("ALLOWED", "share my playlist and my Default list", eve.ref("sharedLists/eve").update({ "-Pl1": TS, "0": TS }));
+await expect("ALLOWED", "visitor: a shared playlist", guest.ref("playlists/eve/-Pl1").once("value"));
+await expect("ALLOWED", "member: a shared Default list", bob().ref("queues/eve").once("value"));
+await expect("DENIED", "visitor: a playlist of the same person that isn't shared", guest.ref("playlists/eve/-Pl2").once("value"));
+await expect("DENIED", "visitor: all of someone's playlists", guest.ref("playlists/eve").once("value"));
+await expect("DENIED", "member: change a shared playlist", bob().ref("playlists/eve/-Pl1/name").set("mine now"));
+await expect("ALLOWED", "stop sharing", eve.ref("sharedLists/eve/-Pl1").remove());
+await expect("DENIED", "visitor: a playlist no longer shared", guest.ref("playlists/eve/-Pl1").once("value"));
+
 await env.withSecurityRulesDisabled((ctx) => ctx.database().ref("banned/bob").set(true));
 await expect("DENIED", "someone suspended asks", bob().ref("importJobs/bob/-Nimp011").set(importJob()));
 

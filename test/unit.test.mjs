@@ -1436,7 +1436,8 @@ function fakeRoom(table, extra) {
     updateWaitlist: () => calls.push("waitlist"), updateLimit: () => calls.push("limit"), startSong: () => calls.push("start"),
     seatDJ: (s) => { room.table.push(s); calls.push("seat"); }, updateThings: () => calls.push("things"),
     autoDJ: { botName: () => "jarvis", botSeat: () => null, override: (how) => calls.push("override " + how) },
-    reactionForOtherSong: () => false, themevote: { active: false }, firelevel: { hot: () => calls.push("hot"), storm: () => calls.push("storm") }
+    reactionForOtherSong: () => false, themevote: { active: false }, firelevel: { hot: () => calls.push("hot"), storm: () => calls.push("storm") },
+    moderation: { filter: () => false, mayRun: () => true, log: (e) => calls.push("log " + e.act) }, decks: { canJoin: () => true }
   }, extra);
   return room;
 }
@@ -1449,7 +1450,7 @@ const seat = (id) => ({ name: id, id, plays: 0 });
 test("commands: every one belongs to one group and is a function", () => {
   const names = commandGroups.flatMap((g) => Object.keys(g));
   assert.equal(new Set(names).size, names.length, "no command in two groups");
-  assert.equal(names.length, 63);
+  assert.equal(names.length, 70);
   for (const g of commandGroups) for (const [name, fn] of Object.entries(g)) assert.equal(typeof fn, "function", "!" + name);
   for (const n of ["addme", "removeme", "skip", "theme", "suggest", "flag", "bpm", "fixtags", "grab", "dance", "ytsync", "swaps", "links"]) assert.ok(names.includes(n), "!" + n);
 });

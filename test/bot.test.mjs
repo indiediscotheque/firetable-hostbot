@@ -1056,6 +1056,58 @@ const scenarios = {
     await healthy(p);
     return p;
   },
+  async moderation() {
+    // a song playing (dj1's), long tracks capped at 5 minutes, new accounts wait 10, a filtered word
+    const old = Date.now() - 86400000;
+    await put("/", base(Object.assign(nowPlaying("dj1", "yt0"), {
+      users: {
+        [BOT]: { username: "hostbot", hostbot: true, status: true }, boss: { username: "boss", status: true, mod: true, supermod: true },
+        dj1: { username: "dj1", status: true }, dj2: { username: "dj2", status: true }, dj3: { username: "dj3", status: true, joined: old },
+        res: { username: "res", status: true, resident: true, joined: old }, newbie: { username: "newbie", status: true, joined: Date.now() },
+        w1: { username: "w1", status: true }, w2: { username: "w2", status: true }, w3: { username: "w3", status: true }
+      },
+      nameClaim: { hostbot: BOT, boss: "boss", dj1: "dj1", dj2: "dj2", dj3: "dj3", res: "res", newbie: "newbie", w1: "w1", w2: "w2", w3: "w3" },
+      waitlist: [{ name: "w1", id: "w1", plays: 0 }, { name: "w2", id: "w2", plays: 0 }, { name: "w3", id: "w3", plays: 0 }],
+      roomSettings: { maxSongMinutes: 5, newAccountMinutes: 10 }, modSettings: { words: "badword" },
+      queues: { dj1: { k1: yt("yt1") }, dj2: { "-A1": yt("yt2"), "-A2": yt("short1") }, dj3: { t1: yt("yt3") }, res: { r1: yt("yt4") } }
+    })));
+    const p = startBot("moderation");
+    check(await waitFor(p, "Listening now."), "bot says Listening now.");
+    await sleep(1500);
+    await say("boss", "!skip");
+    await sleep(2500);
+    let st = await get("/");
+    check(st.songToPlay.cid === "short1" && st.songToPlay.djid === "dj2", "a track over the limit is passed over: the DJ's next one plays (" + st.songToPlay.cid + ")");
+    const dj2list = Object.values(st.queues.dj2);
+    check(dj2list.at(-1).cid === "yt2" && !dj2list.at(-1).flagged, "the long track went to the bottom of the list, not flagged");
+    check(Object.values((st.notices || {}).dj2 || {}).some((n) => /10:00 long and the room's limit is 5 minutes/.test(n.txt)), "the DJ is told privately");
+    await say("boss", "!move w3 1");
+    await say("boss", "!lock");
+    await sleep(1500);
+    await say("dj3", "!addme");
+    await say("res", "!addme");
+    await say("newbie", "!addme");
+    await say("dj3", "what a b4dword");
+    await sleep(2500);
+    st = await get("/");
+    check(JSON.stringify(st.waitlist.map((w) => w.id).slice(0, 3)) === '["w3","w1","w2"]', "!move: w3 is next in line");
+    check(st.roomSettings.decksLocked === true && said(st).some((t) => /decks are locked: only mods and resident DJs/.test(t)), "!lock: the decks are locked, and the room is told");
+    const inLine = st.table.concat(st.waitlist).map((s) => s.id);
+    check(!inLine.includes("dj3") && said(st).some((t) => /dj3, the decks are locked right now/.test(t)), "locked: a member can't hop on");
+    check(inLine.includes("res"), "locked: a resident DJ can");
+    check(!inLine.includes("newbie") && Object.values((st.notices || {}).newbie || {}).some((n) => /New accounts can hop on the decks/.test(n.txt)), "a new account can't hop on yet, and is told privately");
+    const filtered = Object.entries(st.chatFeed).find(([, f]) => st.chatData[f.chatID] && /b4dword/.test(st.chatData[f.chatID].txt));
+    check(filtered && filtered[1].hidden === true && Object.values((st.notices || {}).dj3 || {}).some((n) => /word this room doesn't allow/.test(n.txt)), "the word filter hides the message and tells its sender");
+    const acts = Object.values(st.modLog || {}).map((e) => e.act + ":" + e.by).sort();
+    check(JSON.stringify(acts) === '["filter:' + BOT + '","lock:boss","move:boss","skip:boss"]', "the mod log: " + acts.join(", "));
+    await say("boss", "!unlock");
+    await say("boss", "!maxlength off");
+    await sleep(1500);
+    st = await get("/");
+    check(st.roomSettings.decksLocked === false && st.roomSettings.maxSongMinutes === 0, "!unlock and !maxlength off");
+    await healthy(p);
+    return p;
+  },
   async wrong_password() {
     await put("/", base({}));
     const p = startBot("login", { FIRETABLE_PASS: "wrong" });
