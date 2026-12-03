@@ -654,6 +654,8 @@ await expect("DENIED", "a share that isn't a time", eve.ref("sharedLists/eve/-Pl
 await expect("ALLOWED", "share my playlist and my Default list", eve.ref("sharedLists/eve").update({ "-Pl1": TS, "0": TS }));
 await expect("ALLOWED", "visitor: a shared playlist", guest.ref("playlists/eve/-Pl1").once("value"));
 await expect("ALLOWED", "member: a shared Default list", bob().ref("queues/eve").once("value"));
+await expect("ALLOWED", "visitor: a shared Default list", guest.ref("queues/eve").once("value"));
+await expect("DENIED", "visitor: a Default list that isn't shared", guest.ref("queues/bob").once("value"));
 await expect("DENIED", "visitor: a playlist of the same person that isn't shared", guest.ref("playlists/eve/-Pl2").once("value"));
 await expect("DENIED", "visitor: all of someone's playlists", guest.ref("playlists/eve").once("value"));
 await expect("DENIED", "member: change a shared playlist", bob().ref("playlists/eve/-Pl1/name").set("mine now"));
