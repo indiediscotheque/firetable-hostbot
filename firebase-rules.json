@@ -12,7 +12,7 @@
           ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.parent().parent().parent().child('chatData').child(newData.val()).exists() && (!newData.parent().parent().parent().child('chatData').child(newData.val()).child('feedID').exists() || newData.parent().parent().parent().child('chatData').child(newData.val()).child('feedID').val() == $comment)"
         },
         "hidden":{
-             ".validate": "newData.isBoolean() && (auth.uid != null && (root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/mod').val() == true))"
+             ".validate": "newData.isBoolean() && (auth.uid != null && (root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true))"
           },
         "$other": {
           ".validate": false
@@ -23,7 +23,7 @@
       ".read": false,
       "$comment": {
         ".read": "root.child('banned/' + auth.uid).val() != true && (root.child('blocks').child(auth.uid).child(data.child('id').val()).val() != true && root.child('blocks').child(data.child('id').val()).child(auth.uid).val() != true)",
-        ".write": "auth.uid != null && root.child('banned/' + auth.uid).val() != true && (root.child('users/' + auth.uid + '/hostbot').val() == true || (newData.exists() && newData.child('id').val() == auth.uid && (!data.exists() || data.child('id').val() == auth.uid)) || (!newData.exists() && data.child('id').val() == auth.uid))",
+        ".write": "auth.uid != null && root.child('banned/' + auth.uid).val() != true && (root.child('users/' + auth.uid + '/hostbot').val() == true || (newData.exists() && newData.child('id').val() == auth.uid && (!data.exists() || data.child('id').val() == auth.uid)) || (!newData.exists() && data.child('id').val() == auth.uid)) && (!newData.exists() || (root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) || newData.child('botCmd').val() == true || ((!root.child('muted/' + auth.uid + '/until').exists() || root.child('muted/' + auth.uid + '/until').val() <= now) && (!root.child('roomSettings/newAccountMinutes').exists() || root.child('roomSettings/newAccountMinutes').val() == 0 || (root.child('users/' + auth.uid + '/joined').isNumber() && root.child('users/' + auth.uid + '/joined').val() + root.child('roomSettings/newAccountMinutes').val() * 60000 <= now)) && (data.exists() || !root.child('roomSettings/slowSeconds').exists() || root.child('roomSettings/slowSeconds').val() == 0 || (newData.parent().parent().child('lastChat/' + auth.uid).val() == now && (!root.child('lastChat/' + auth.uid).exists() || root.child('lastChat/' + auth.uid).val() + root.child('roomSettings/slowSeconds').val() * 1000 <= now))) && (root.child('roomSettings/linksModsOnly').val() != true || (!newData.child('txt').val().matches(/(https?:|www\\.)/i) && !newData.child('txt').val().matches(/[a-z0-9-]\\.(com|net|org|io|co|me|ly|gg|tv|fm|xyz|ru|info|biz|link|app|dev|site|online|club|top|shop|live|to|cc|be)\\W/i) && !newData.child('txt').val().matches(/[a-z0-9-]\\.(com|net|org|io|co|me|ly|gg|tv|fm|xyz|ru|info|biz|link|app|dev|site|online|club|top|shop|live|to|cc|be)$/i)) || newData.child('txt').val().matches(/^https:\\/\\/(static[0-9]?\\.klipy\\.com|media[0-9]*\\.giphy\\.com|i\\.giphy\\.com)\\/[A-Za-z0-9._~%/?&=+-]+$/))))",
         ".validate": "$comment.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.hasChildren(['id', 'txt', 'time']) && newData.child('txt').isString() && newData.child('txt').val().length > 0 && newData.child('txt').val().length <= 240",
         "id": {
           ".validate": "newData.isString() && (!data.exists() || newData.val() == data.val())"
@@ -44,7 +44,7 @@
           ".validate": "(root.child('users/' + auth.uid + '/username').val() == newData.val()) || (auth.uid == newData.val())"
         },
         "botCmd": {
-          ".validate": "newData.isBoolean()"
+          ".validate": "newData.isBoolean() && (newData.val() == false || newData.parent().child('txt').val().beginsWith('!'))"
         },
         "replyTo": {
           ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.val() != $comment && root.child('chatData/' + newData.val() + '/txt').exists() && (!data.exists() || newData.val() == data.val())"
@@ -59,7 +59,7 @@
           "$emoji": {
             ".validate": "$emoji.matches(/^[a-z0-9_+-]{1,40}$/)",
             "$reactor": {
-              ".write": "auth.uid != null && auth.uid == $reactor && root.child('banned/' + auth.uid).val() != true && data.parent().parent().parent().child('txt').exists()",
+              ".write": "auth.uid != null && auth.uid == $reactor && root.child('banned/' + auth.uid).val() != true && data.parent().parent().parent().child('txt').exists() && (!root.child('muted/' + auth.uid + '/until').exists() || root.child('muted/' + auth.uid + '/until').val() <= now)",
               ".validate": "newData.val() == true && $reactor == auth.uid"
             }
           }
@@ -72,7 +72,7 @@
     "typing": {
       ".read": true,
       "$uid": {
-        ".write": "auth.uid == $uid && root.child('banned/' + auth.uid).val() != true",
+        ".write": "auth.uid == $uid && root.child('banned/' + auth.uid).val() != true && (!root.child('muted/' + auth.uid + '/until').exists() || root.child('muted/' + auth.uid + '/until').val() <= now)",
         ".validate": "newData.hasChildren(['name', 'at']) && newData.child('name').val() == root.child('users/' + $uid + '/username').val() && newData.child('at').val() == now",
         "name": {
           ".validate": "newData.isString()"
@@ -562,7 +562,7 @@
     },
     "queues": {
       "$uid": {
-        ".read": "($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
+        ".read": "(($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true) || root.child('sharedLists/' + $uid + '/0').exists()",
         ".write": "($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
         ".indexOn": ["cid", "flagged/date"],
         "$track": {
@@ -610,6 +610,7 @@
         ".read": "($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
         ".write": "($uid == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
         "$listid": {
+          ".read": "root.child('sharedLists/' + $uid + '/' + $listid).exists()",
           "name": { ".validate": "newData.isString() && newData.val().length <= 500" },
           "list":{
             ".indexOn": ["cid", "flagged/date"],
@@ -686,6 +687,101 @@
       "avatarStyle": {
         ".write": "root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true",
         ".validate": "newData.isString() && newData.val().matches(/^(robohash:set[124]|dicebear:(notionists|pixel-art)|bouletmaton)$/)"
+      },
+      "slowSeconds": {
+        ".write": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600"
+      },
+      "newAccountMinutes": {
+        ".write": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10080"
+      },
+      "linksModsOnly": {
+        ".write": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
+        ".validate": "newData.isBoolean()"
+      },
+      "decksLocked": {
+        ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+        ".validate": "newData.isBoolean()"
+      },
+      "maxSongMinutes": {
+        ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+        ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 180"
+      }
+    },
+    "lastChat": {
+      "$uid": {
+        ".read": "auth.uid == $uid",
+        ".write": "auth.uid == $uid && newData.exists()",
+        ".validate": "newData.val() == now"
+      }
+    },
+    "muted": {
+      ".read": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true)",
+      "$uid": {
+        ".read": "auth.uid == $uid || (root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true)",
+        ".write": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
+        ".validate": "newData.hasChildren(['until', 'by', 'at']) && root.child('users/' + $uid + '/mod').val() != true && root.child('users/' + $uid + '/supermod').val() != true && root.child('users/' + $uid + '/hostbot').val() != true",
+        "until": {
+          ".validate": "newData.isNumber() && newData.val() >= now && newData.val() <= now + 604800000"
+        },
+        "by": {
+          ".validate": "newData.isString() && (newData.val() == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true)"
+        },
+        "at": {
+          ".validate": "newData.val() == now"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "modSettings": {
+      ".read": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true)",
+      ".write": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true",
+      "words": {
+        ".validate": "newData.isString() && newData.val().length <= 4000"
+      },
+      "$other": {
+        ".validate": false
+      }
+    },
+    "modLog": {
+      ".read": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true)",
+      ".indexOn": "at",
+      "$id": {
+        ".write": "((root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) && root.child('banned/' + auth.uid).val() != true && !data.exists()) || root.child('users/' + auth.uid + '/hostbot').val() == true",
+        ".validate": "$id.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.hasChildren(['act', 'by', 'at'])",
+        "act": {
+          ".validate": "newData.isString() && newData.val().matches(/^[a-z]{2,16}$/)"
+        },
+        "by": {
+          ".validate": "newData.isString() && newData.val().length <= 40 && (newData.val() == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true)"
+        },
+        "at": {
+          ".validate": "newData.val() == now || (newData.isNumber() && root.child('users/' + auth.uid + '/hostbot').val() == true)"
+        },
+        "who": {
+          ".validate": "newData.isString() && newData.val().length <= 40"
+        },
+        "name": {
+          ".validate": "newData.isString() && newData.val().length <= 80"
+        },
+        "detail": {
+          ".validate": "newData.isString() && newData.val().length <= 300"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    },
+    "sharedLists": {
+      "$uid": {
+        ".read": true,
+        ".write": "auth.uid == $uid && root.child('banned/' + auth.uid).val() != true",
+        "$listid": {
+          ".validate": "$listid.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.val() == now"
+        }
       }
     },
     "banned": {
@@ -737,6 +833,10 @@
         },
         "mod": {
           ".write": "root.child('users/' + auth.uid + '/supermod').val() == true",
+          ".validate": "newData.isBoolean()"
+        },
+        "resident": {
+          ".write": "(root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true) && root.child('banned/' + auth.uid).val() != true",
           ".validate": "newData.isBoolean()"
         },
         "supermod": {
