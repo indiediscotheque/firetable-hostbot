@@ -510,6 +510,36 @@ const scenarios = {
     await healthy(p);
     return p;
   },
+  async first_play_of_a_new_version() {
+    // "Neon Indian - Polish Girl" is in the history as its only version; a DJ
+    // plays a remix nobody has played: a new track of the same song
+    const workKey = tags.hash(tags.songKey("Neon Indian", "Polish Girl"));
+    const first = Date.UTC(2010, 4, 1);
+    await put("/", base({
+      queues: { dj1: { k1: yt("ytopt", "Neon Indian - Polish Girl (Optimo Mix)") }, dj2: { s1: yt("yt2") } },
+      globalSongsMeta: { ready: true },
+      globalSongs: { t1: { artist: "Neon Indian", title: "Polish Girl", work: "s1", plays: 463, first_play_date: first, first_play_dj: "matt" } },
+      globalWorks: { s1: { artist: "Neon Indian", title: "Polish Girl", plays: 463, versions: 1, first_play_date: first } },
+      globalSongKeys: { [tags.hash(tags.trackKey("Neon Indian", "Polish Girl"))]: "t1" },
+      globalWorkKeys: { [workKey]: "s1" }
+    }));
+    const p = startBot("new version");
+    await waitFor(p, "Listening now.");
+    await sleep(2500);
+    let st = await get("/");
+    const id = st.globalTracks && st.globalTracks["1ytopt"] && st.globalTracks["1ytopt"].song;
+    check(id && id !== "t1" && st.globalSongs[id] && st.globalSongs[id].work === "s1", "the remix is its own track of the same song (" + id + ")");
+    check(st.globalWorks.s1.plays === 464 && st.globalWorks.s1.versions === 2, "the song counts the play and its new version (" + JSON.stringify(st.globalWorks.s1) + ")");
+    const ad = st.tagUpdate && st.tagUpdate.adamData || {};
+    check(st.tagUpdate && st.tagUpdate.cid === "ytopt" && !ad.playcount && ad.all_versions_playcount === 463,
+      "the room hears it's the version's first play, with every version's count (" + JSON.stringify(ad) + ")");
+    await say("dj2", "!plays");
+    await sleep(1500);
+    st = await get("/");
+    check(said(st).some((t) => /First play of this version \(463 counting every version\)\./.test(t)), "!plays says so too");
+    await healthy(p);
+    return p;
+  },
   async tag_fix_spreads() {
     // a mod fixes "POOLSIDE - Harvest Moon" on the site: its other copies (one
     // of them on the decks) and the artist's other songs follow
