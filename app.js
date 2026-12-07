@@ -252,132 +252,29 @@ var claimLowercaseNames = function() {
 };
 setInterval(claimLowercaseNames, 6 * 60 * 60 * 1000);
 
-// opts.grab: a card id, so the site shows a GRAB button for it (#247); until
-// the database rules allow that, opts.plain is said instead.
-// What the log has said once already (the rules not published yet, ...)
-var warnedOnce = {};
-var talk = function(txt, card, opts) {
-  txt = fitChat(txt);
-  var namebo2 = botid;
-  if (users[botid]) {
-    if (users[botid].username) namebo2 = users[botid].username;
-  }
-  var chatData = firebase.database().ref("chatData");
-  var chatFeed = firebase.database().ref("chatFeed");
-  var chooto = {
-    time: firebase.database.ServerValue.TIMESTAMP,
-    id: botid,
-    txt: txt,
-    name: namebo2
-  };
-  if (card) chooto.card = card;
-  if (opts && opts.grab) chooto.grab = opts.grab;
-  // The message and its feed entry in one write; the older three steps until
-  // the database rules allow that
-  var chatID = chatData.push().key;
-  var feedID = chatFeed.push().key;
-  var updates = {};
-  updates["chatData/" + chatID] = Object.assign({}, chooto, { feedID: feedID });
-  updates["chatFeed/" + feedID] = { chatID: chatID };
-  firebase.database().ref().update(updates).catch(function(err) {
-    if (!/permission/i.test(err.code || err.message)) throw err;
-    if (chooto.grab) {
-      if (!warnedOnce.grab) {
-        warnedOnce.grab = true;
-        console.log("cards: the database rules don't allow GRAB buttons yet (publish firebase-rules.json); asking for !grab in chat until then.");
-      }
-      return talk(opts.plain || txt, card);
-    }
-    var chatItem = chatData.push(chooto, function() {
-      var feedItem = chatFeed.push({ chatID: chatItem.key }, function() {
-        chatItem.child("feedID").set(feedItem.key);
-      });
-    });
-  }).catch(function(err) {
-    console.log("couldn't say \"" + txt + "\":", err.message);
-  });
-};
+// What the bot says: talk (to the room in chat) and notify (to one person:
+// a toast on the site and a push, without pinging them in chat): lib/say.js
+var say = require("./lib/say").createSay({
+  db: function() { return firebase.database(); },
+  timestamp: firebase.database.ServerValue.TIMESTAMP,
+  users: function() { return users; },
+  botid: function() { return botid; },
+  serverNow: serverNow,
+  push: function() { return push; },
+  fitChat: fitChat
+});
+var talk = say.talk;
+var notify = say.notify;
 
-// Tell one person something without pinging them in chat (#231): a notice
-// they see as a toast on the site (notices/<uid>), and a push notification
-// when they're away from the room. Until the database rules have notices/,
-// it falls back to the old "@name ..." line in chat.
-// opts: card (a card id to show), ttl (seconds it stays worth seeing),
-// tag / topic (replace an earlier push of the same kind), name (fallback).
-var NOTICE_MAX = 300;
-var QUIET_NOTICES = { track: true, swap: true }; // playlist upkeep: no sound on the phone
-var notify = function(uid, txt, opts) {
-  opts = opts || {};
-  if (!uid || uid == botid) return Promise.resolve();
-  txt = String(txt || "").replace(/\s+/g, " ").trim().slice(0, NOTICE_MAX);
-  var botName = (users[botid] && users[botid].username) || "hostbot";
-  var ref = firebase.database().ref("notices/" + uid).push();
-  var notice = { txt: txt, time: firebase.database.ServerValue.TIMESTAMP, kind: opts.kind || "bot" };
-  if (opts.card) notice.card = opts.card;
-  if (opts.ttl) notice.expires = serverNow() + opts.ttl * 1000;
-  return ref.set(notice).then(function() {
-    push.toUser(uid, {
-      kind: "bot", id: ref.key, title: botName, body: push.text(txt), from: botName, fromId: botid,
-      time: Date.now(), tag: opts.tag || "bot-" + ref.key, url: opts.card ? "./#cards" : "./",
-      silent: QUIET_NOTICES[notice.kind] === true
-    }, { ttl: opts.ttl || 60 * 60, topic: opts.topic });
-  }, function(err) {
-    if (!/permission/i.test(err.code || err.message)) return console.log("couldn't send a notice:", err.message);
-    if (!warnedOnce.notices) {
-      warnedOnce.notices = true;
-      console.log("notices: the database rules don't allow them yet (publish firebase-rules.json); pinging in chat until then.");
-    }
-    var name = (users[uid] && users[uid].username) || opts.name;
-    talk(name ? "@" + name + " " + txt : txt, opts.card);
-  });
-};
-
-// Notices are read (and removed) by the site; any left over after a day go
-var pruneNotices = function() {
-  var cutoff = serverNow() - 24 * 60 * 60 * 1000;
-  var ref = firebase.database().ref("notices");
-  shallowKeys("notices").then(function(people) {
-    return Promise.all(people.map(function(uid) {
-      return ref.child(uid).orderByChild("time").endAt(cutoff).once("value").then(function(snap) {
-        var updates = {};
-        snap.forEach(function(item) { updates[uid + "/" + item.key] = null; });
-        return updates;
-      });
-    }));
-  }).then(function(perPerson) {
-    var updates = Object.assign.apply(null, [{}].concat(perPerson));
-    if (Object.keys(updates).length) return ref.update(updates);
-  }).catch(function(err) {
-    if (!/permission/i.test((err && (err.code || err.message)) || "")) console.log("notice prune error:", err && err.message);
-  });
-};
-setInterval(pruneNotices, 6 * 60 * 60 * 1000);
-
-// What visitors' browsers report (the site's js/telemetry.js): errors in its
-// scripts (clientErrors) and how fast each visit felt (clientVitals). The
-// weekly Site health workflow (tools/site-health.js) reads the last week;
-// anything older than two weeks goes, 500 at a time.
-var REPORT_DAYS = 14;
-var pruneReports = function() {
-  var cutoff = serverNow() - REPORT_DAYS * 24 * 60 * 60 * 1000;
-  ["clientErrors", "clientVitals"].forEach(function(path) {
-    var ref = firebase.database().ref(path);
-    var round = function() {
-      return ref.orderByChild("at").endAt(cutoff).limitToFirst(500).once("value").then(function(snap) {
-        var updates = {};
-        snap.forEach(function(item) { updates[item.key] = null; });
-        var n = Object.keys(updates).length;
-        if (!n) return;
-        return ref.update(updates).then(function() { if (n === 500) return round(); });
-      });
-    };
-    round().catch(function(err) {
-      if (!/permission/i.test((err && (err.code || err.message)) || "")) console.log(path + " prune error:", err && err.message);
-    });
-  });
-};
-setInterval(pruneReports, 6 * 60 * 60 * 1000);
-setTimeout(pruneReports, 10 * 1000); // and soon after a start
+// Old notices, visitors' reports and chat messages (lib/prune.js)
+var prune = require("./lib/prune").createPrune({
+  db: function() { return firebase.database(); },
+  serverNow: serverNow,
+  shallowKeys: function(path) { return shallowKeys(path); },
+  feedEntries: function() { return feedEntries; },
+  standingBy: function() { return botLock.held === false && !!botLock.waitingSaid; }
+});
+prune.start();
 
 // Room state only the bot writes (deck, line, spotlight, play limit, dance,
 // colours). Everyone in the room downloads every write, even one that changes
@@ -1802,7 +1699,7 @@ var markChatReady = function() {
 };
 
 var chatFeedRef = firebase.database().ref("chatFeed");
-var feedEntries = []; // every chat feed entry {key, chatID}, oldest first (for pruneChat)
+var feedEntries = []; // every chat feed entry {key, chatID}, oldest first (for prune.chat)
 chatFeedRef.once("value").then(function(snap) {
   var before = {};
   snap.forEach(function(item) {
@@ -1827,7 +1724,7 @@ chatFeedRef.once("value").then(function(snap) {
       }
     }
   });
-  setTimeout(pruneChat, 5000); // and every 5 minutes, below
+  setTimeout(prune.chat, 5000); // and every 5 minutes (lib/prune.js)
 }).catch(function(err) {
   console.log("couldn't read the chat feed; commands won't work until a restart:", err);
 });
@@ -1898,25 +1795,6 @@ console.log("soundcloud: " + (scOfficial ? "official API (SOUNDCLOUD_CLIENT_ID /
 if (process.env.LASTFM_APIKEY && !process.env.LASTFM_SECRET) {
   console.log("last.fm: LASTFM_SECRET isn't set in .env, so plays won't be scrobbled.");
 }
-
-// Keep the chat to its latest 20 messages. The feed listener already knows
-// every entry, so nothing is downloaded: the oldest messages and their feed
-// entries go in one write.
-var CHAT_KEEP = 20;
-var pruneChat = function() {
-  if (botLock.held === false && botLock.waitingSaid) return; // the other copy prunes
-  var extra = feedEntries.length - CHAT_KEEP;
-  if (extra <= 0) return;
-  var updates = {};
-  feedEntries.slice(0, extra).forEach(function(entry) {
-    updates["chatFeed/" + entry.key] = null;
-    if (entry.chatID) updates["chatData/" + entry.chatID] = null;
-  });
-  firebase.database().ref().update(updates).catch(function(err) {
-    console.log("couldn't prune the chat:", err.message);
-  });
-};
-setInterval(pruneChat, 5 * 60000);
 
 // Away DJs: an "are you there?", then the bus, for DJs who left (lib/away.js)
 require("./lib/away").createAway(room, {
