@@ -49,8 +49,6 @@ var started = false;
 var queue = [];
 var queueRef = null;
 var theDJ = null;
-var cardForGrabs = null;
-var totalCards = 0;
 var colors = {
   color: "#fff",
   txt: "#fff"
@@ -64,7 +62,6 @@ var song = null;
 var playDex = 0; //where does the spotlight go? (tracks SEATS not people)
 var theme = null;
 var songTimeout = null;
-var cardSpecial = false;
 
 var configs = {
   apiKey: process.env.FIREBASE_KEY,
@@ -109,18 +106,6 @@ firebase.database().ref("roomSettings/avatarStyle").on("value", function(snapsho
 }, function() {
   roomAvatarChoice = null;
 });
-
-// What a card stamps so it always shows the DJ as the room drew them when it
-// was printed (lib/avatars.js avatarFor): the style (avs: October's monsters,
-// else "bouletmaton" with their own (bm) when it's on, else the room's), and
-// the Robohash set (set, which older copies of the site read; robots for any
-// other style).
-function cardAvatar(djid) {
-  var a = avatars.avatarFor(users[djid] || {}, roomAvatarChoice || normalizeAvatarStyle(siteSeasons.avatarset()), siteSeasons.forcedAvatarStyle());
-  var out = { avs: a.style, set: a.style.indexOf("robohash:") === 0 ? a.style.slice(9) : "set1" };
-  if (a.bm) out.bm = a.bm;
-  return out;
-}
 
 // Chat notices when a DJ's song is broken/blocked. .env values are strings,
 // so parse "true"/"1"/"on"/"yes" instead of comparing to the boolean true.
@@ -829,7 +814,7 @@ var startSong = function(noPrevPlay) {
       var isNew = newMusicCheck(newEntry);
       if (isNew) {
 
-        if (Math.floor(Math.random() * 15) == 5) printCard(newEntry);
+        if (Math.floor(Math.random() * 15) == 5) cards.print(newEntry);
 
         // NEW MUSIC
         freshPlays.add(newEntry);
@@ -1029,143 +1014,8 @@ end sc check
   });
 };
 
-var printCard = function(newEntry) {
-  if (!newEntry){
-    if (!song || !song.cid) return talk("Nothing's playing, so there's no card to print.");
-    newEntry = {
-        artist: song.artist,
-        title: song.title,
-        dj: song.djname || (theDJ && theDJ.name),
-        djid: song.djid || (theDJ && theDJ.id),
-        type: song.type,
-        duration: song.duration,
-        url: song.url,
-        cid: song.cid,
-        colors: { color: colors.color, txt: colors.txt },
-        when: song.started,
-        postedDate: song.postedDate,
-        img: song.image,
-        theme: typeof theme === "string" && theme ? theme.slice(0, 80) : null
-      };
-  }
-  var now = Date.now();
-  var cardCount = firebase.database().ref("cardCount");
-  // a transaction, so two cards printed at once never share a number
-  cardCount.transaction(function(count) {
-    return (count || 0) + 1;
-  }).then(function(result) {
-    if (!result.committed) return;
-    totalCards = result.snapshot.val();
-    var thenum = Math.floor(Math.random() * 9) + 1;
-    var tempWeighter = Math.floor(Math.random() * 100) + 1;
-    var max;
-    var min;
-    if (tempWeighter <= 75) {
-      max = 130;
-      min = 110;
-    } else if (tempWeighter <= 95) {
-      max = 230;
-      min = 131;
-    } else {
-      min = 231;
-      max = 420;
-    }
-    var thetemp = Math.floor(Math.random() * (max - min)) + min;
-
-    var cardData = {
-      djname: newEntry.dj,
-      djid: newEntry.djid,
-      cid: newEntry.cid,
-      num: thenum,
-      temp: thetemp,
-      colors: newEntry.colors,
-      cardnum: totalCards,
-      title: newEntry.title,
-      artist: newEntry.artist,
-      image: newEntry.img,
-      date: now,
-      special: cardSpecial,
-      owner: false
-    };
-    Object.assign(cardData, cardAvatar(newEntry.djid));
-    cardData = JSON.parse(JSON.stringify(cardData)); // Firebase refuses undefined fields
-
-    var ref = firebase.database().ref("cards");
-    var cuteCard = ref.push(cardData, function(err) {
-      if (err) return console.log("couldn't print a card:", err.message);
-      cardForGrabs = cuteCard.key;
-      talk("A new trading card has been printed!", null, {
-        grab: cuteCard.key,
-        plain: "A new trading card has been printed. Type !grab to grab it for yourself!"
-      });
-    });
-  }).catch(function(err) {
-    console.log("couldn't print a card:", err && err.message);
-  });
-};
-
-// !grab (typed, or the site's GRAB button, which sends "!grab <card id>"):
-// the first one gets the card and the room sees it in chat (#245). A button
-// for a card that's gone (grabbed, or a newer one printed) gets a quiet "too
-// late" that also greys that button out.
-var giveCard = function(id, name, wanted) {
-  if (!cardForGrabs || (wanted && wanted != cardForGrabs)) {
-    if (wanted) notify(id, "Too late, that card's gone. Watch the chat for the next one!", { card: wanted, kind: "grab-missed", name: name });
-    return;
-  }
-  var cardid = cardForGrabs;
-  cardForGrabs = null;
-  firebase.database().ref("cards/" + cardid + "/owner").set(id).then(function() {
-    talk(name + " grabbed the card!", cardid);
-  }, function(err) {
-    console.log("couldn't give a card:", err.message);
-  });
-};
-
 var THEME_MAX_LENGTH = 80;
 var THEME_SUGGEST_COOLDOWN = 15 * 60 * 1000;
-var themevote = {
-  active: false,
-  params: null,
-  lastBy: {}, // uid -> when they last started a vote
-  go: function(txt, name) {
-    themevote.active = true;
-    var requiredVotes = 4;
-    talk("@everyone " + name + " wants to change the theme to '" + txt + "'. Needs " + requiredVotes + " vote(s) to change. Say 1 to vote yes.");
-    themevote.params = {
-      votes: {},
-      guy: name,
-      required: requiredVotes,
-      votingfor: txt
-    };
-    setTimeout(function() {
-      themevote.end();
-    }, 60 * 1000);
-  },
-  size: function(obj) {
-    var size = 0;
-    for (var key in obj) {
-      if (obj.hasOwnProperty(key)) size++;
-    }
-    return size;
-  },
-  end: function() {
-    var votes = themevote.size(themevote.params.votes);
-
-    if (votes >= themevote.params.required) {
-      setTheme(themevote.params.votingfor);
-      talk(votes + " vote(s). The theme is now " + theme + "!");
-    } else if (theme) {
-      talk("Sorry. We're staying with " + theme + ".");
-    } else {
-      talk("Sorry. Not enough votes to set theme.");
-    }
-
-    themevote.params = null;
-    themevote.active = false;
-  }
-};
-
 var setTheme = function(themeIdea) {
   theme = themeIdea;
   var ref = firebase.database().ref("theme");
@@ -1301,16 +1151,6 @@ usersRef.once("value").then(function() {
   markChatReady();
 }).catch(function(err) {
   console.log("couldn't read the members (" + err.message + "); commands wait until they load");
-});
-
-var refCardSpecial = firebase.database().ref("cardSpecial");
-refCardSpecial.on('value', function(dataSnapshot) {
-  var resultActual = dataSnapshot.val();
-  if (resultActual) {
-    cardSpecial = resultActual;
-  } else {
-    cardSpecial = false;
-  }
 });
 
 var themepeek = firebase.database().ref("theme");
@@ -1892,13 +1732,13 @@ var room = {
   get started() { return started; },
   get songLoading() { return songLoading; },
   get setSongBpm() { return setSongBpm; },
-  get printCard() { return printCard; },
+  get printCard() { return cards.print; },
   get playsReply() { return playsReply; },
   get nextSong() { return nextSong; },
   get lookupChatData() { return lookupChatData; },
   get lightsCommand() { return lightsCommand; },
   get gts() { return gts; },
-  get giveCard() { return giveCard; },
+  get giveCard() { return cards.give; },
   get genrePlaylistsRunning() { return genrePlaylistsRunning; },
   get genrePlaylistsOn() { return genrePlaylistsOn; },
   get genrePlaylists() { return genrePlaylists; },
@@ -1920,6 +1760,17 @@ var autoDJ = autopilot.createAutoDJ(room, {
   enabled: autopilot.enabledBy(process.env.AUTODJ)
 });
 autoDJ.load();
+// Trading cards: printed now and then for a new song, or on !printcard; the first !grab gets one (lib/cards.js)
+var cards = require("./lib/cards").createCards(room, {
+  db: function() { return firebase.database(); },
+  colors: function() { return colors; },
+  avatarStyle: function() {
+    return { room: roomAvatarChoice || normalizeAvatarStyle(siteSeasons.avatarset()), forced: siteSeasons.forcedAvatarStyle() };
+  }
+});
+cards.start();
+// !theme's vote (lib/themevote.js)
+var themevote = require("./lib/themevote").createThemeVote(room);
 var bus = require("./lib/bus").createBus(room);
 // Locked decks, !move, the track length limit (lib/decks.js)
 var decks = require("./lib/decks").createDecks(room, {
