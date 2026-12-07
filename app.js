@@ -1171,62 +1171,19 @@ if (!(SWAP_API_UNITS >= 0)) SWAP_API_UNITS = 1000;
 var siblings = require("./lib/siblings").createSiblings({ db: firebase.database() });
 var songSiblings = siblings.youtube;
 
-// A YouTube Music playlist's tracks (no quota), remembered for 3 hours, so
-// the swap search, the YOUTUBE MUSIC sync and Discover read each year
-// playlist once a night instead of three times.
-var playlistMemo = {};
-var cachedPlaylist = function(id) {
-  var m = playlistMemo[id];
-  if (m && Date.now() - m.at < 3 * 60 * 60 * 1000) return m.p;
-  var p = ytmusic.playlistTracks(id);
-  playlistMemo[id] = { at: Date.now(), p: p };
-  p.catch(function() { if (playlistMemo[id] && playlistMemo[id].p === p) delete playlistMemo[id]; });
-  return p;
-};
+// YouTube Music playlists read once a night for the swap search, the YOUTUBE
+// MUSIC sync and Discover (lib/playlist-memo.js)
+var playlistMemo = require("./lib/playlist-memo").createPlaylistMemo({ read: function(id) { return ytmusic.playlistTracks(id); } });
+var cachedPlaylist = playlistMemo.playlist;
 // Every track of the year playlists, for the swap search to look songs up in.
-var yearPlaylistTracks = function() {
-  var all = [];
-  return ytmsync.parseSources(process.env.YTMUSIC_SOURCES).reduce(function(p, src) {
-    return p.then(function() {
-      return cachedPlaylist(src.id).then(function(r) { all = all.concat(r.tracks); }, function(err) {
-        console.log("swaps: couldn't read the " + (src.year || "") + " playlist:", err && err.message);
-      });
-    });
-  }, Promise.resolve()).then(function() { return all; });
-};
+var yearPlaylistTracks = function() { return playlistMemo.tracksOf(ytmsync.parseSources(process.env.YTMUSIC_SOURCES)); };
 
-// The flagged tracks of one list, and nothing else: an indexed query on
-// flagged/date (database REST, signed in as the bot). Without the index
-// (firebase-rules.json not published) the database would send whole
-// playlists, so this refuses (err.noIndex) and the run stops instead.
-// Other REST trouble falls back to the same query through Firebase.
-var flaggedTracks = function(ref) {
-  var sdk = function() {
-    return ref.orderByChild("flagged/date").startAt(1).once("value").then(function(snap) {
-      var out = [];
-      snap.forEach(function(c) { out.push({ key: c.key, track: c.val() }); });
-      return out;
-    });
-  };
-  var user = firebase.auth().currentUser;
-  if (!user || !process.env.FIREBASE_DB) return sdk();
-  var path = decodeURIComponent(ref.toString().slice(ref.root.toString().length).replace(/^\/+/, ""));
-  return user.getIdToken().then(function(token) {
-    var url = new URL(process.env.FIREBASE_DB);
-    url.pathname = url.pathname.replace(/\/?$/, "/") + path + ".json";
-    url.searchParams.set("orderBy", JSON.stringify("flagged/date"));
-    url.searchParams.set("startAt", "1");
-    url.searchParams.set("auth", token);
-    return http(url, { timeout: 30000 });
-  }).then(function(res) {
-    if (res.status === 400 && /index not defined/i.test(String(res.body))) {
-      throw Object.assign(new Error("no index on flagged/date"), { noIndex: true });
-    }
-    if (res.status !== 200) return sdk();
-    var data = res.json && typeof res.json === "object" ? res.json : {};
-    return Object.keys(data).sort().map(function(k) { return { key: k, track: data[k] }; });
-  }, function() { return sdk(); });
-};
+// The flagged tracks of one list, through the flagged/date index (lib/flagged.js)
+var flaggedTracks = require("./lib/flagged").createFlagged({
+  user: function() { return firebase.auth().currentUser; },
+  dbUrl: process.env.FIREBASE_DB,
+  http: http
+});
 
 var swapperInstance = null;
 var swapper = function() {
