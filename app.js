@@ -35,6 +35,7 @@ var spotify = require('./lib/spotify');
 var tracks = require('./lib/tracks');
 var ytplaylists = require('./lib/ytplaylists');
 var social = require('./lib/social');
+var autopilot = require('./lib/autodj');
 var lastfm = require('./lib/lastfm').createLastfm(process.env); // scrobbling
 
 // A failed promise somewhere (a write the rules refused, a network blip) is
@@ -1233,177 +1234,6 @@ var addCheck = function(id, hereCheck) {
   return false;
 };
 
-// ─── Autopilot DJ ────────────────────────────────────────────────────────────
-// The bot keeps the music going: it takes the decks whenever no one is DJing,
-// and once 3 people are DJing it catches the bus (steps down after its next
-// song, never mid-song). If the count drops below 3 before it leaves, it stays.
-//
-// Overrides: !upbot (stay on), !downbot (stay off), and a mod's !add, !remove,
-// !removeafter or !dontremove aimed at the bot. An override lasts until the
-// next trigger (the decks emptying, or the DJ count reaching 3); then the
-// autopilot takes over again. !autodj shows the state; mods can say
-// !autodj auto to end an override now. AUTODJ=false turns the autopilot off.
-var AUTODJ_CROWD = 3; // human DJs on deck that send the bot home
-var AUTODJ_EMPTY_CRATE_WAIT = 15 * 60000; // bot's playlist was empty: wait this long
-var autoDJ = {
-  enabled: !/^(false|0|off|no)$/i.test(String(process.env.AUTODJ || "true").trim()),
-  mode: "auto", // "auto", "up" (stay on) or "down" (stay off)
-  autoBus: false, // the autopilot set the bot's bus, so it may cancel it
-  lastHumans: null, // human DJs on deck at the last check (null: no baseline yet)
-  emptyUntil: 0,
-  loaded: false,
-  pending: false,
-
-  humans: function() {
-    var n = 0;
-    for (var i = 0; i < table.length; i++) {
-      if (table[i] && table[i].id != botid) n++;
-    }
-    return n;
-  },
-  botName: function() {
-    return (users && users[botid] && users[botid].username) || botid;
-  },
-  botSeat: function() {
-    for (var i = 0; i < table.length; i++) {
-      if (table[i].id == botid) return table[i];
-    }
-    return null;
-  },
-  save: function() {
-    firebase.database().ref("autodj").set({
-      mode: autoDJ.mode,
-      autoBus: autoDJ.autoBus
-    }).catch(function(e) {
-      console.log("autodj save failed: " + e.message);
-    });
-  },
-  setMode: function(mode) {
-    if (autoDJ.mode === mode) return;
-    autoDJ.mode = mode;
-    console.log("autodj mode: " + mode);
-    autoDJ.save();
-  },
-  // A command overrides the autopilot. Triggers are measured from now.
-  override: function(mode) {
-    autoDJ.lastHumans = autoDJ.humans();
-    autoDJ.autoBus = false;
-    autoDJ.mode = mode;
-    console.log("autodj mode: " + mode);
-    autoDJ.save();
-  },
-  // Track the human DJ count. A trigger (decks emptied, or the count reached
-  // 3) ends any override.
-  observe: function() {
-    var humans = autoDJ.humans();
-    var prev = autoDJ.lastHumans;
-    autoDJ.lastHumans = humans;
-    if (prev === null || prev === humans || autoDJ.mode === "auto") return humans;
-    if (humans === 0 || (prev < AUTODJ_CROWD && humans >= AUTODJ_CROWD)) autoDJ.setMode("auto");
-    return humans;
-  },
-  ready: function() {
-    return autoDJ.enabled && autoDJ.loaded && started && botid && users && users[botid];
-  },
-  shouldJoin: function(humans) {
-    return autoDJ.mode === "auto" && humans === 0 && !addCheck(botid) && Date.now() >= autoDJ.emptyUntil;
-  },
-  seatBot: function() {
-    table.push({ name: autoDJ.botName(), id: botid, plays: 0 });
-    playDex = 0;
-    talk("No one's on the decks, so I'll keep the music going. Hop on anytime!");
-  },
-  // startSong() found the deck empty: seat the bot so it plays next, no gap.
-  fillEmptyTable: function() {
-    if (!autoDJ.ready() || table.length) return false;
-    if (!autoDJ.shouldJoin(autoDJ.observe())) return false;
-    autoDJ.seatBot();
-    return true;
-  },
-  // Run after the table or waitlist changes, once per tick.
-  check: function() {
-    if (autoDJ.pending) return;
-    autoDJ.pending = true;
-    setImmediate(function() {
-      autoDJ.pending = false;
-      autoDJ.run();
-    });
-  },
-  run: function() {
-    if (!autoDJ.ready()) return;
-    var humans = autoDJ.observe();
-    var seat = autoDJ.botSeat();
-    if (!seat && autoDJ.autoBus) {
-      autoDJ.autoBus = false;
-      autoDJ.save();
-    }
-    if (autoDJ.mode !== "auto") return;
-    if (autoDJ.shouldJoin(humans)) {
-      if (!table.length) {
-        autoDJ.seatBot();
-        startSong(true);
-      }
-    } else if (humans >= AUTODJ_CROWD) {
-      autoDJ.catchBus(seat);
-    } else if (seat && autoDJ.autoBus && seat.removeAfter) {
-      autoDJ.stayOn(seat, humans);
-    }
-  },
-  catchBus: function(seat) {
-    if (!seat) {
-      // waiting in line: no song to finish, just step out
-      for (var i = 0; i < queue.length; i++) {
-        if (queue[i].id == botid) {
-          queue.splice(i, 1);
-          updateWaitlist();
-          updateLimit();
-          return;
-        }
-      }
-      return;
-    }
-    if (seat.removeAfter) return; // already leaving
-    var playing = theDJ && theDJ.id == botid;
-    seat.removeAfter = true;
-    if (playing) theDJ.removeAfter = true;
-    autoDJ.autoBus = true;
-    autoDJ.save();
-    talk(AUTODJ_CROWD + " DJs on deck! I'll catch the bus after " + (playing ? "this song." : "my next song."));
-    updateTable();
-  },
-  stayOn: function(seat, humans) {
-    seat.removeAfter = false;
-    if (theDJ && theDJ.id == botid) theDJ.removeAfter = false;
-    autoDJ.autoBus = false;
-    autoDJ.save();
-    talk("Down to " + humans + " DJ" + (humans == 1 ? "" : "s") + ", so I'll stay on after all.");
-    updateTable();
-  },
-  // The bot's DJ playlist has nothing playable: stop trying for a while.
-  crateEmpty: function() {
-    autoDJ.emptyUntil = Date.now() + AUTODJ_EMPTY_CRATE_WAIT;
-    talk("My DJ playlist is empty, so I can't keep the music going. Add some tracks to it and I'll be back.");
-    setTimeout(autoDJ.check, AUTODJ_EMPTY_CRATE_WAIT + 1000);
-  },
-  status: function() {
-    if (!autoDJ.enabled) return "Autopilot is off.";
-    if (autoDJ.mode === "up") return "Autopilot is paused: I'm staying on the decks until they empty or " + AUTODJ_CROWD + " people are DJing.";
-    if (autoDJ.mode === "down") return "Autopilot is paused: I'm staying off the decks until they empty or " + AUTODJ_CROWD + " people are DJing.";
-    return "Autopilot is on: I DJ when no one else is, and catch the bus once " + AUTODJ_CROWD + " people are DJing.";
-  }
-};
-
-firebase.database().ref("autodj").once("value").then(function(snap) {
-  var saved = snap.val() || {};
-  if (saved.mode === "up" || saved.mode === "down") autoDJ.mode = saved.mode;
-  autoDJ.autoBus = !!saved.autoBus;
-}).catch(function(e) {
-  console.log("autodj load failed: " + e.message);
-}).then(function() {
-  autoDJ.loaded = true;
-  autoDJ.check();
-});
-
 // Every member's profile, kept current one person at a time: a change (an
 // idle update, someone joining) updates that one entry instead of rebuilding
 // the whole list from scratch, as a single listener on all of users/ did.
@@ -2083,6 +1913,13 @@ var room = {
   get SWAP_HOUR() { return SWAP_HOUR; },
   get CHAT_MAX_AGE() { return CHAT_MAX_AGE; }
 };
+// The autopilot DJ (lib/autodj.js): the bot DJs when no one else is, and
+// catches the bus once 3 people are DJing
+var autoDJ = autopilot.createAutoDJ(room, {
+  db: function() { return firebase.database(); },
+  enabled: autopilot.enabledBy(process.env.AUTODJ)
+});
+autoDJ.load();
 var bus = require("./lib/bus").createBus(room);
 // Locked decks, !move, the track length limit (lib/decks.js)
 var decks = require("./lib/decks").createDecks(room, {

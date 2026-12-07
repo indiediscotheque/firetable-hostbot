@@ -226,6 +226,7 @@ The bot keeps the music going. When no one is DJing it takes the decks and plays
 - The override is saved under `autodj` in the database, so it survives a restart (deploy `firebase-rules.json` for this).
 - Stock the bot's DJ playlist by logging in to the site as the bot. If it's empty, the bot says so and tries again 15 minutes later.
 - On by default. Set `AUTODJ=false` to turn it off.
+- `lib/autodj.js`.
 
 ## seasons
 The site decides the seasonal trading-card avatars and the months the string lights stay on: `js/seasons.js` in firetable-user holds the defaults and its `config.js` (`avatarset`, `avatarSeasons`, `lightsMonths`) overrides them. With `SITE_URL` set, the bot reads both files from the live site at startup and every 10 minutes, so changing them on the site is all it takes; nothing changes on the bot. The bot parses the settings out of those files and never runs them, so the site can't run code on the bot; values that aren't plain data (an expression or a function call) are skipped. The log shows `site seasons: …` at startup and whenever they change. If the site can't be reached, or a file has a syntax error, the bot keeps the last values it read (or the site's defaults: monsters in October, lights in December).
@@ -454,7 +455,7 @@ Usernames are unique whatever their case ("Boss" and "boss" are one name): names
 Chat messages are saved together with their chat feed entry in one write. Older copies of the site that save them in three steps keep working. The bot acts on each message once, and ignores commands more than 2 minutes old (sent before a long disconnect, or a copy of an old message added to the feed again).
 
 ## code layout
-`app.js` is the room: its state (the deck, the line, the song), the song flow and autopilot, and the wiring. The rest is in `lib/`, one job a module, each made by a `create…(deps)` that gets what it needs from `app.js`:
+`app.js` is the room: its state (the deck, the line, the song), the song flow, and the wiring. The rest is in `lib/`, one job a module, each made by a `create…(deps)` that gets what it needs from `app.js`:
 
 | module | what it does |
 |---|---|
@@ -462,6 +463,7 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/moderation.js` | the word filter, mute notices, what someone muted or new may run, and the mod log |
 | `lib/decks.js` | locked decks, `!move`, and the track length limit |
 | `lib/fires.js` | 🔥/🌧 on the playing song, and `songFires` for the live stage |
+| `lib/autodj.js` | the autopilot DJ: on the decks when they're empty, off once 3 people are DJing, and `!upbot` / `!downbot` overrides |
 | `lib/bus.js` | catching the bus: after the next song, after a number of songs (`!removeafter 3`), or at a time (`!leavein 45`, `!removeafter 45m`), and who may set it for whom |
 | `lib/gts.js` | the global tag system: each upload linked to its track, and mods' tag fixes spread |
 | `lib/diff-paths.js` | a value published again and again written as the parts that changed (the week's chart, theme nights, the stage summary) |
