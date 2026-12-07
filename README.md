@@ -462,6 +462,8 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/commands.js` | the chat commands: who said what and what may run, then each command by name from its group in `lib/commands/`: `lineup.js` (the decks and the waitlist), `room.js` (theme, lights, screen, fires, dance), `cards.js`, `tracks.js` (flags, tempo, tags, plays) and `services.js` (the background jobs by hand) |
 | `lib/moderation.js` | the word filter, mute notices, what someone muted or new may run, and the mod log |
 | `lib/decks.js` | locked decks, `!move`, and the track length limit |
+| `lib/cards.js` | trading cards: printing one (now and then for a new song, or `!printcard`), the first `!grab`, and `cardSpecial` |
+| `lib/themevote.js` | `!theme`'s vote: a minute to say 1, and 4 votes set it |
 | `lib/fires.js` | 🔥/🌧 on the playing song, and `songFires` for the live stage |
 | `lib/autodj.js` | the autopilot DJ: on the decks when they're empty, off once 3 people are DJing, and `!upbot` / `!downbot` overrides |
 | `lib/bus.js` | catching the bus: after the next song, after a number of songs (`!removeafter 3`), or at a time (`!leavein 45`, `!removeafter 45m`), and who may set it for whom |
