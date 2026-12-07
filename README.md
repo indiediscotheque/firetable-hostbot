@@ -477,6 +477,8 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/seasons.js` | the seasons read from the live site's `config.js` (never run) |
 | `lib/lastfm.js` | scrobbling and play counts |
 | `lib/siblings.js` | the room's other uploads of a song (`globalTracks`), for the swap search and Discover's playable links |
+| `lib/swap-match.js` | what counts as the same recording for a swap: a list's format, audio tracks and videos, the artist's own uploads, ranking search results |
+| `lib/swap-deep.js` | the swap search's last free looks, for songs every search missed: the Song / Video toggle, Apple's albums, artist and album pages |
 | `lib/swaps.js`, `lib/ytmsync.js`, `lib/ytplaylists.js`, `lib/discover.js`, `lib/discover-play.js`, `lib/imports.js`, `lib/stage.js`, … | swap suggestions, the YOUTUBE MUSIC playlist, genre playlists, Discover and its playable links, imports, the live stage's summary (their sections above) |
 
 New features go in a module of their own. Files are held to 500 lines of code and functions to 80 (ESLint `max-lines`; comments don't count); the ones already over keep today's size as their cap, which only goes down (`test/line-limits.json`, `cd test && npm run size`; CLAUDE.md, "File size").
