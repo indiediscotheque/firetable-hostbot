@@ -469,6 +469,7 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/prune.js` | housekeeping: notices over a day old, visitors' reports over two weeks, and the chat down to its latest 20 messages |
 | `lib/flagged.js` | a list's flagged tracks for the swap search, through the `flagged/date` index (refusing without it) |
 | `lib/playlist-memo.js` | YouTube Music playlists read at most once in 3 hours, for the swap search, the YOUTUBE MUSIC sync and Discover |
+| `lib/ytm-songs.js`, `lib/ytm-summary.js` | the YOUTUBE MUSIC playlist's songs (the same song, duplicates, DJ-mixed tracks, the shuffle) and what a sync did, in words |
 | `lib/fires.js` | 🔥/🌧 on the playing song, and `songFires` for the live stage |
 | `lib/autodj.js` | the autopilot DJ: on the decks when they're empty, off once 3 people are DJing, and `!upbot` / `!downbot` overrides |
 | `lib/bus.js` | catching the bus: after the next song, after a number of songs (`!removeafter 3`), or at a time (`!leavein 45`, `!removeafter 45m`), and who may set it for whom |
