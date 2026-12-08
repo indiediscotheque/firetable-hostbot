@@ -548,12 +548,75 @@
           "back": { ".validate": "newData.isNumber()" },
           "gap": { ".validate": "newData.isNumber()" },
           "cards": {
-            "$at": { ".validate": "$at.matches(/^[0-9]{1,15}$/) && (newData.val() == 'fresh' || newData.val() == 'surprise')" }
+            "$at": { ".validate": "$at.matches(/^[0-9]{1,15}$/) && newData.val().matches(/^(fresh|surprise|hot|milestone|anniversary)$/)" }
           },
+          "plays": { ".validate": "newData.isNumber()" },
+          "ms": { ".validate": "newData.isNumber()" },
+          "anniv": { ".validate": "newData.isNumber()" },
+          "since": { ".validate": "newData.isNumber()" },
           "$other": { ".validate": false }
         }
       },
+      "seededPlays": { ".validate": "newData.isNumber()" },
+      "hot": {
+        "night": { ".validate": "newData.isString() && newData.val().length <= 10" },
+        "n": { ".validate": "newData.isNumber()" },
+        "max": { ".validate": "newData.isNumber()" },
+        "$other": { ".validate": false }
+      },
       "$other": { ".validate": false }
+    },
+    "cardSets": {
+      ".read": true,
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+    },
+    "cardOfWeek": {
+      ".read": true,
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+    },
+    "rookieShare": {
+      ".read": true,
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".indexOn": ["date"]
+    },
+    "cardTrades": {
+      ".read": "auth != null && (root.child('users/' + auth.uid + '/hostbot').val() == true || ((query.orderByChild == 'from' || query.orderByChild == 'to') && query.equalTo == auth.uid))",
+      ".indexOn": ["from", "to", "state"],
+      "$trade": {
+        ".read": "auth != null && (data.child('from').val() == auth.uid || data.child('to').val() == auth.uid)",
+        ".write": "auth != null && (root.child('users/' + auth.uid + '/hostbot').val() == true || (root.child('banned/' + auth.uid).val() != true && newData.exists() && ((!data.exists() && newData.child('from').val() == auth.uid && newData.child('state').val() == 'open') || (data.child('state').val() == 'open' && data.child('to').val() == auth.uid && (newData.child('state').val() == 'accepted' || newData.child('state').val() == 'declined')) || (data.child('state').val() == 'open' && data.child('from').val() == auth.uid && newData.child('state').val() == 'cancelled'))))",
+        ".validate": "newData.hasChildren(['from', 'to', 'give', 'want', 'at', 'state'])",
+        "from": { ".validate": "newData.isString() && (!data.exists() || newData.val() == data.val())" },
+        "to": { ".validate": "newData.isString() && newData.val() != newData.parent().child('from').val() && (!data.exists() || newData.val() == data.val())" },
+        "give": { ".validate": "newData.isString() && newData.val().length <= 40 && (data.exists() ? newData.val() == data.val() : root.child('cards/' + newData.val() + '/owner').val() == auth.uid)" },
+        "want": { ".validate": "newData.isString() && newData.val().length <= 40 && (data.exists() ? newData.val() == data.val() : root.child('cards/' + newData.val() + '/owner').val() == newData.parent().child('to').val())" },
+        "at": { ".validate": "data.exists() ? newData.val() == data.val() : newData.val() == now" },
+        "state": { ".validate": "newData.isString() && newData.val().matches(/^(open|accepted|declined|cancelled|done|failed|expired)$/)" },
+        "why": { ".validate": "newData.isString() && newData.val().length <= 200" },
+        "notified": { ".validate": "newData.isBoolean()" },
+        "told": { ".validate": "newData.isBoolean()" },
+        "$other": { ".validate": false }
+      }
+    },
+    "cardWants": {
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$card": {
+        ".read": true,
+        "$uid": {
+          ".write": "(auth.uid == $uid && root.child('banned/' + auth.uid).val() != true) || root.child('users/' + auth.uid + '/hostbot').val() == true",
+          ".validate": "newData.val() == true && root.child('cards/' + $card + '/owner').exists() && root.child('cards/' + $card + '/owner').val() != $uid"
+        }
+      }
+    },
+    "wishlist": {
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$uid": {
+        ".read": true,
+        "$card": {
+          ".write": "(auth.uid == $uid && root.child('banned/' + auth.uid).val() != true) || root.child('users/' + auth.uid + '/hostbot').val() == true",
+          ".validate": "newData.val() == true && $card.length <= 40 && root.child('cards/' + $card).exists()"
+        }
+      }
     },
     "tagUpdate": {
       ".read": true,
@@ -874,6 +937,10 @@
           ".validate": "(newData.isString() && newData.val().length <= 40) || newData.val() == 0"
         },
         "publicName": {
+          ".write": "auth.uid == $uid",
+          ".validate": "newData.isBoolean()"
+        },
+        "shareRookie": {
           ".write": "auth.uid == $uid",
           ".validate": "newData.isBoolean()"
         },
