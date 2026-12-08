@@ -1589,21 +1589,22 @@ var autoDJ = autopilot.createAutoDJ(room, {
 });
 autoDJ.load();
 // Trading cards: printed now and then for a new song, or on !printcard; the first !grab gets one (lib/cards.js)
+// never the same card twice, a third of one DJ in a row, or the bot's songs past 2 a month; who's a rookie (lib/card-rules.js)
+var cardRules = require("./lib/card-rules").createCardRules({ db: function() { return firebase.database(); }, botid: function() { return botid; }, now: serverNow,
+  nameOf: function(uid) { return (users[uid] || {}).username; }, others: function(uid) { return cardDrops.othersActive(uid); } });
 var cards = require("./lib/cards").createCards(room, {
   db: function() { return firebase.database(); },
   colors: function() { return colors; },
   avatarStyle: function() {
     return { room: roomAvatarChoice || normalizeAvatarStyle(siteSeasons.avatarset()), forced: siteSeasons.forcedAvatarStyle() };
   },
-  printed: function(card, kind) { cardDrops.printed(card, kind); }, // fresh and surprise cards count toward a DJ's caps
-  // never the same card twice, a third of one DJ in a row, or the bot's songs past 2 a month (lib/card-rules.js)
-  rules: require("./lib/card-rules").createCardRules({ db: function() { return firebase.database(); }, botid: function() { return botid; }, now: serverNow,
-    nameOf: function(uid) { return (users[uid] || {}).username; }, others: function(uid) { return cardDrops.othersActive(uid); } })
+  // fresh and surprise cards count toward a DJ's caps; every card passes the card rules
+  printed: function(card, kind) { cardDrops.printed(card, kind); }, rules: cardRules
 });
 cards.start();
 // Surprise cards for DJs back after a while, and lost cards turning up again (lib/card-drops.js, lib/lost-cards.js)
 var cardsAuto = process.env.CARD_DROPS !== "false";
-var cardDrops = require("./lib/card-drops").createCardDrops(room, { db: function() { return firebase.database(); }, now: serverNow, print: cards.print, enabled: cardsAuto });
+var cardDrops = require("./lib/card-drops").createCardDrops(room, { db: function() { return firebase.database(); }, now: serverNow, print: cards.print, enabled: cardsAuto, isRookie: cardRules.isRookie });
 var lostCards = require("./lib/lost-cards").createLostCards(room, { db: function() { return firebase.database(); }, now: serverNow, cards: cards, drops: cardDrops, enabled: cardsAuto });
 // !theme's vote (lib/themevote.js)
 var themevote = require("./lib/themevote").createThemeVote(room);

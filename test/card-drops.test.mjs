@@ -75,7 +75,8 @@ function setup(o = {}) {
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     log: (...a) => logs.push(a.join(" ")),
-    enabled: o.enabled
+    enabled: o.enabled,
+    isRookie: o.rookie === undefined ? undefined : async () => o.rookie
   });
   // a song by `djid`, begun now, of `secs`
   const play = (djid, secs = 200) => {
@@ -344,4 +345,28 @@ test("card drops: who else has played this week (for lib/card-rules.js)", async 
   await s.ready;
   assert.equal(s.d.othersActive("ana"), 1, "ben; not cy (9 days ago), not the bot");
   assert.equal(s.d.othersActive("dee"), 2);
+});
+
+test("card drops: a DJ's first song ever, never carded: their rookie card, certainly, even right after another card", async () => {
+  const s = setup({ rookie: true, rolls: [0.99, 0.5] });
+  await s.ready;
+  s.d.noteAuto(NOW - MIN); // a card a minute ago
+  const delay = await s.play("ana");
+  assert.ok(delay >= 20000, "scheduled mid-song although the draw's roll was 0.99: " + delay);
+  s.at(NOW + delay);
+  s.fire();
+  assert.equal(s.printed.length, 1);
+  assert.equal(s.printed[0].say, "Welcome to the decks, Ana! Here's your rookie card.");
+});
+
+test("card drops: a first song by someone already carded is the usual draw; a skipped one is nothing", async () => {
+  const s = setup({ rookie: false, rolls: [0.99] });
+  await s.ready;
+  assert.equal(await s.play("ana"), null, "the usual draw, lost");
+  const k = setup({ rookie: true });
+  await k.ready;
+  const p = k.play("ben");
+  k.room.song = { djid: "ana", started: NOW, duration: 200 }; // skipped before the answer came
+  assert.equal(await p, null);
+  assert.equal(k.timers.length, 0);
 });
