@@ -1088,10 +1088,11 @@ test("the stage summary: the room's avatar style and each DJ's own Bouletmaton",
   assert.ok(logs.some((m) => /without the room's avatar style/.test(m)));
 });
 
-test("avatar styles: only the room's six, robots by default", () => {
+test("avatar styles: only the room's six, Bouletmatons by default, robot busts for the rest", () => {
   const a = require("../lib/avatars.js");
   assert.deepEqual(a.STYLES, ["robohash:set1", "robohash:set2", "robohash:set4", "dicebear:notionists", "dicebear:pixel-art", "bouletmaton"]);
-  assert.equal(a.DEFAULT_STYLE, "robohash:set1");
+  assert.equal(a.DEFAULT_STYLE, "bouletmaton");
+  assert.equal(a.ROBOT_STYLE, "robohash:set1");
   assert.equal(a.normalizeAvatarStyle("set2"), "robohash:set2");
   assert.equal(a.normalizeAvatarStyle("set3"), null, "robot heads are gone");
   assert.equal(a.normalizeAvatarStyle("dicebear:bottts"), null);
@@ -1104,17 +1105,20 @@ test("avatar styles: only the room's six, robots by default", () => {
   assert.equal(a.isBoulet(42), false);
 });
 
-test("who looks like what: October's monsters for everyone, else a switched-on Bouletmaton, else the room's style", () => {
+test("who looks like what: October's monsters for everyone, else the supermod's pick for everyone, else switched-on Bouletmatons", () => {
   const a = require("../lib/avatars.js");
   const bm = "2.5.7.12.3.30.4.40.10.1.20.18.21.8.40.9.1.33.20";
   const on = { boulet: bm, bouletOn: true }, off = { boulet: bm, bouletOn: false }, none = {};
-  assert.deepEqual(a.avatarFor(on, null, null), { style: "bouletmaton", bm });
-  assert.deepEqual(a.avatarFor(on, "dicebear:pixel-art", null), { style: "bouletmaton", bm }, "theirs stays on whatever the supermod picks");
+  assert.deepEqual(a.avatarFor(on, null, null), { style: "bouletmaton", bm }, "Bouletmatons by default");
+  assert.deepEqual(a.avatarFor(on, "bouletmaton", null), { style: "bouletmaton", bm });
+  assert.deepEqual(a.avatarFor(on, "robohash:set1", null), { style: "robohash:set1" }, "a supermod's robot busts are everyone's, Bouletmatons too");
+  assert.deepEqual(a.avatarFor(on, "dicebear:pixel-art", null), { style: "dicebear:pixel-art" }, "any other pick too");
+  assert.deepEqual(a.avatarFor(on, null, "bouletmaton"), { style: "bouletmaton", bm }, "AVATARSET=bouletmaton: members' own");
   assert.deepEqual(a.avatarFor(on, "bouletmaton", "robohash:set2"), { style: "robohash:set2" }, "October: monsters, Bouletmatons too");
   assert.deepEqual(a.avatarFor(off, "bouletmaton", null), { style: "robohash:set1" }, "switched off: the room's");
   assert.deepEqual(a.avatarFor(none, "bouletmaton", null), { style: "robohash:set1" }, "Bouletmaton room: robots for anyone without one");
   assert.deepEqual(a.avatarFor(none, "robohash:set4", null), { style: "robohash:set4" });
-  assert.deepEqual(a.avatarFor(none, null, null), { style: "robohash:set1" }, "robot busts by default");
+  assert.deepEqual(a.avatarFor(none, null, null), { style: "robohash:set1" }, "robot busts by default for anyone without one");
   assert.equal(a.activeBoulet({ boulet: "2.5.12.30.4.9.40.10.50.20.0.8.3.40.0.0.12.0", bouletOn: true }), null, "the old 18-number codes aren't Bouletmatons any more");
   assert.equal(a.randomBoulet, undefined, "no made-up Bouletmatons");
 });
