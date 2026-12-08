@@ -14,6 +14,10 @@
         "hidden":{
              ".validate": "newData.isBoolean() && (auth.uid != null && (root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true))"
           },
+        "edited": {
+          ".write": "auth.uid != null && root.child('banned/' + auth.uid).val() != true && data.parent().child('chatID').isString() && root.child('chatData/' + data.parent().child('chatID').val() + '/id').val() == auth.uid",
+          ".validate": "newData.isNumber() && newData.val() == now && newData.parent().child('hidden').val() != true && newData.parent().parent().parent().child('chatData/' + newData.parent().child('chatID').val() + '/edited').val() == now"
+        },
         "$other": {
           ".validate": false
         }
@@ -24,7 +28,7 @@
       "$comment": {
         ".read": "root.child('banned/' + auth.uid).val() != true && (root.child('blocks').child(auth.uid).child(data.child('id').val()).val() != true && root.child('blocks').child(data.child('id').val()).child(auth.uid).val() != true)",
         ".write": "auth.uid != null && root.child('banned/' + auth.uid).val() != true && (root.child('users/' + auth.uid + '/hostbot').val() == true || (newData.exists() && newData.child('id').val() == auth.uid && (!data.exists() || data.child('id').val() == auth.uid)) || (!newData.exists() && data.child('id').val() == auth.uid)) && (!newData.exists() || (root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true || root.child('users/' + auth.uid + '/hostbot').val() == true) || newData.child('botCmd').val() == true || ((!root.child('muted/' + auth.uid + '/until').exists() || root.child('muted/' + auth.uid + '/until').val() <= now) && (!root.child('roomSettings/newAccountMinutes').exists() || root.child('roomSettings/newAccountMinutes').val() == 0 || (root.child('users/' + auth.uid + '/joined').isNumber() && root.child('users/' + auth.uid + '/joined').val() + root.child('roomSettings/newAccountMinutes').val() * 60000 <= now)) && (data.exists() || !root.child('roomSettings/slowSeconds').exists() || root.child('roomSettings/slowSeconds').val() == 0 || (newData.parent().parent().child('lastChat/' + auth.uid).val() == now && (!root.child('lastChat/' + auth.uid).exists() || root.child('lastChat/' + auth.uid).val() + root.child('roomSettings/slowSeconds').val() * 1000 <= now))) && (root.child('roomSettings/linksModsOnly').val() != true || (!newData.child('txt').val().matches(/(https?:|www\\.)/i) && !newData.child('txt').val().matches(/[a-z0-9-]\\.(com|net|org|io|co|me|ly|gg|tv|fm|xyz|ru|info|biz|link|app|dev|site|online|club|top|shop|live|to|cc|be)\\W/i) && !newData.child('txt').val().matches(/[a-z0-9-]\\.(com|net|org|io|co|me|ly|gg|tv|fm|xyz|ru|info|biz|link|app|dev|site|online|club|top|shop|live|to|cc|be)$/i)) || newData.child('txt').val().matches(/^https:\\/\\/(static[0-9]?\\.klipy\\.com|media[0-9]*\\.giphy\\.com|i\\.giphy\\.com)\\/[A-Za-z0-9._~%/?&=+-]+$/))))",
-        ".validate": "$comment.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.hasChildren(['id', 'txt', 'time']) && newData.child('txt').isString() && newData.child('txt').val().length > 0 && newData.child('txt').val().length <= 240",
+        ".validate": "$comment.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.hasChildren(['id', 'txt', 'time']) && newData.child('txt').isString() && newData.child('txt').val().length > 0 && newData.child('txt').val().length <= 240 && (!data.exists() || newData.child('txt').val() == data.child('txt').val() || root.child('users/' + auth.uid + '/hostbot').val() == true || (newData.child('edited').val() == now && data.child('botCmd').val() != true && !newData.child('txt').val().beginsWith('!') && data.child('feedID').isString() && root.child('chatFeed/' + data.child('feedID').val() + '/hidden').val() != true))",
         "id": {
           ".validate": "newData.isString() && (!data.exists() || newData.val() == data.val())"
         },
@@ -45,6 +49,9 @@
         },
         "botCmd": {
           ".validate": "newData.isBoolean() && (newData.val() == false || newData.parent().child('txt').val().beginsWith('!'))"
+        },
+        "edited": {
+          ".validate": "newData.isNumber() && newData.val() == now && data.parent().exists()"
         },
         "replyTo": {
           ".validate": "newData.isString() && newData.val().matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.val() != $comment && root.child('chatData/' + newData.val() + '/txt').exists() && (!data.exists() || newData.val() == data.val())"

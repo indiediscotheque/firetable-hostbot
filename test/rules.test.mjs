@@ -79,6 +79,28 @@ await expect("ALLOWED", "mod hides a message", db("mod1").ref("chatFeed/f1/hidde
 await expect("ALLOWED", "bot talks in one write", atomicChat("bot", "b1", "fb1"));
 await expect("ALLOWED", "bot prints a card with a GRAB button", atomicChat("bot", "b2", "fb2", { grab: "c1" }));
 
+console.log("-- chat: editing");
+// what the site writes (js/chat-edit-compose.js): the text, when, and the feed's mark, in one write
+const editChat = (who, chatID, feedID, txt, at = TS) => db(who).ref().update({
+  ["chatData/" + chatID + "/txt"]: txt, ["chatData/" + chatID + "/edited"]: at, ["chatFeed/" + feedID + "/edited"]: at
+});
+await expect("ALLOWED", "edit own message (text, time and feed mark in one write)", editChat("eve", "a1", "fa1", "hello again"));
+await expect("ALLOWED", "edit it again", editChat("eve", "a1", "fa1", "hello once more"));
+await expect("ALLOWED", "edit a reply (it still answers the same message)", editChat("eve", "r5", "fr5", "fixed reply"));
+await expect("DENIED", "edit someone else's message", editChat("eve", "b1", "fb1", "words in the bot's mouth"));
+await expect("DENIED", "mark someone else's message edited", eve.ref("chatFeed/fb1/edited").set(TS));
+await expect("DENIED", "change own text without marking it edited", eve.ref("chatData/a1/txt").set("sneaky"));
+await expect("DENIED", "mark the feed edited without an edit", eve.ref("chatFeed/fa1/edited").set(TS));
+await expect("DENIED", "edited time that isn't now", editChat("eve", "a1", "fa1", "backdated", 1));
+await expect("DENIED", "edit into a bot command", editChat("eve", "a1", "fa1", "!skip"));
+await expect("DENIED", "edit to nothing", editChat("eve", "a1", "fa1", ""));
+await expect("DENIED", "edit past 240 characters", editChat("eve", "a1", "fa1", "x".repeat(241)));
+await expect("DENIED", "new message that says it was edited", atomicChat("eve", "e1", "fe1", { edited: TS }));
+await expect("ALLOWED", "mod hides eve's message", db("mod1").ref("chatFeed/fa3/hidden").set(true));
+await expect("DENIED", "edit a message a mod hid", editChat("eve", "a3", "fa3", "it was fine really"));
+await expect("DENIED", "edit a message with no feed entry", eve.ref("chatData/evemsg").update({ txt: "changed", edited: TS }));
+await expect("ALLOWED", "the bot changes its own line", db("bot").ref("chatData/b1/txt").set("corrected"));
+
 console.log("-- public data: abuse (DENIED)");
 await expect("DENIED", "selectedList of 200 KB", eve.ref("users/eve/selectedList").set(big));
 await expect("DENIED", "selectedList that's an object", eve.ref("users/eve/selectedList").set({ a: 1 }));
@@ -566,12 +588,14 @@ await expect("DENIED", "mod mutes a supermod", db("mod1").ref("muted/boss").set(
 await expect("DENIED", "mod mutes in someone else's name", db("mod1").ref("muted/mute1").set({ until: NOW + 600000, by: "boss", at: TS }));
 await expect("DENIED", "mute for more than a week", db("mod1").ref("muted/mute1").set({ until: NOW + 8 * 86400000, by: "mod1", at: TS }));
 await expect("DENIED", "mute with an extra field", db("mod1").ref("muted/mute1").set({ until: NOW + 600000, by: "mod1", at: TS, junk: 1 }));
+await expect("ALLOWED", "a message before the mute", chatAs("mute1", "m0"));
 await expect("ALLOWED", "mod mutes a member for 10 minutes", db("mod1").ref("muted/mute1").set({ until: NOW + 600000, by: "mod1", at: TS }));
 await expect("ALLOWED", "the muted member reads their own mute", db("mute1").ref("muted/mute1").once("value"));
 await expect("DENIED", "a member reads someone's mute", eve.ref("muted/mute1").once("value"));
 await expect("DENIED", "a member reads every mute", eve.ref("muted").once("value"));
 await expect("ALLOWED", "a mod reads every mute", db("mod1").ref("muted").once("value"));
 await expect("DENIED", "muted: chat", chatAs("mute1", "m1"));
+await expect("DENIED", "muted: edit", editChat("mute1", "m0", "fm0", "edited while muted"));
 await expect("DENIED", "muted: react", db("mute1").ref("chatData/bobmsg/reactions/fire/mute1").set(true));
 await expect("DENIED", "muted: typing", db("mute1").ref("typing/mute1").set({ name: "mute1", at: TS }));
 await expect("DENIED", "muted: unmute yourself", db("mute1").ref("muted/mute1").remove());
