@@ -418,7 +418,9 @@ Now and then (or with a supermod's `!printcard`) the bot prints a card of the so
 
 **Lost cards** (`lib/lost-cards.js`): while 3 or more members are green, a card nobody grabbed turns up again now and then, shown in chat with its GRAB button: a random wait averaging 75 minutes (never under 30), at most 4 in any 24 hours, never within 10 minutes of another automatic card or a card just put up. It picks among the newest 50 unclaimed cards, never one printed in the last 15 minutes.
 
-Both need the latest `firebase-rules.json` published (`cardDrops`); until then the log says so and neither prints. `CARD_DROPS=false` turns both off; fresh-track cards and `!printcard` are unaffected.
+**Every new card** (`lib/card-rules.js`), whatever printed it: never the same card twice (the same song by the same DJ; looked up through the `cards/cid` index), never a third card of the same DJ in a row, and the bot's own songs (when it DJs) at most 2 cards in any 30 days. Automatic cards (fresh-track and surprise) also skip a DJ who's on a quarter or more of the last 40 cards while other DJs have played this week, so the cards stay varied. A supermod's `!printcard` that breaks one of the first three gets "I can't print that card: <why>." instead; an automatic card that breaks any is skipped, and the log says why.
+
+Both need the latest `firebase-rules.json` published (`cardDrops`, and the `cid` index on `cards`); until then the log says so and neither prints. `CARD_DROPS=false` turns both off; fresh-track cards and `!printcard` are unaffected.
 
 ## last.fm
 With the `LASTFM_*` settings, each song is sent to last.fm as "now playing" and scrobbled when it ends, or when it's skipped after playing long enough by last.fm's rule (longer than 30 seconds, and played for half its length or 4 minutes).
@@ -471,6 +473,7 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/moderation.js` | the word filter, mute notices, what someone muted or new may run, and the mod log |
 | `lib/decks.js` | locked decks, `!move`, and the track length limit |
 | `lib/cards.js` | trading cards: printing one (now and then for a new song, or `!printcard`), the first `!grab`, and `cardSpecial` |
+| `lib/card-rules.js` | what every new card must pass: no repeats, no third of one DJ in a row, the bot's 2 a month, room for other DJs |
 | `lib/card-drops.js` | surprise cards for DJs back after a while, and every DJ's caps on automatic cards |
 | `lib/lost-cards.js` | unclaimed cards turning up again while the room is lively |
 | `lib/trimmed-list.js` | Recent plays and Fresh, kept to their length |

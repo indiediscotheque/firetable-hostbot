@@ -1595,7 +1595,10 @@ var cards = require("./lib/cards").createCards(room, {
   avatarStyle: function() {
     return { room: roomAvatarChoice || normalizeAvatarStyle(siteSeasons.avatarset()), forced: siteSeasons.forcedAvatarStyle() };
   },
-  printed: function(card, kind) { cardDrops.printed(card, kind); } // fresh and surprise cards count toward a DJ's caps
+  printed: function(card, kind) { cardDrops.printed(card, kind); }, // fresh and surprise cards count toward a DJ's caps
+  // never the same card twice, a third of one DJ in a row, or the bot's songs past 2 a month (lib/card-rules.js)
+  rules: require("./lib/card-rules").createCardRules({ db: function() { return firebase.database(); }, botid: function() { return botid; }, now: serverNow,
+    nameOf: function(uid) { return (users[uid] || {}).username; }, others: function(uid) { return cardDrops.othersActive(uid); } })
 });
 cards.start();
 // Surprise cards for DJs back after a while, and lost cards turning up again (lib/card-drops.js, lib/lost-cards.js)

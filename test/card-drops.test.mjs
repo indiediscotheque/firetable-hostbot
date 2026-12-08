@@ -335,3 +335,13 @@ test("trimmed list: keeps the newest `max`, oldest removed first", async () => {
   await list.add({ a: 2 });
   assert.deepEqual(removed, ["k1", "k2"]);
 });
+
+test("card drops: who else has played this week (for lib/card-rules.js)", async () => {
+  const s = setup({ data: { cardDrops: { seeded: 1, djs: {
+    ana: { last: NOW - DAY, back: 0, gap: 0 }, ben: { last: NOW - 2 * DAY, back: 0, gap: 0 },
+    cy: { last: NOW - 9 * DAY, back: 0, gap: 0 }, bot: { last: NOW, back: 0, gap: 0 }
+  } } } });
+  await s.ready;
+  assert.equal(s.d.othersActive("ana"), 1, "ben; not cy (9 days ago), not the bot");
+  assert.equal(s.d.othersActive("dee"), 2);
+});

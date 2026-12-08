@@ -531,7 +531,7 @@
     "cards": {
       ".read": "(auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true) || (query.orderByChild == 'owner' && query.equalTo != null) || (query.limitToLast != null && query.limitToLast <= 50)",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
-      ".indexOn": ["owner"],
+      ".indexOn": ["owner", "cid"],
       "$cardid": { ".read": true }
     },
     "cardCount": {
