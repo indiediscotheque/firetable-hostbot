@@ -90,6 +90,26 @@ test("word filter hides a member's message, tells them, logs it; mods aren't fil
   assert.equal(log[0].detail, "badword");
 });
 
+test("word filter reads an edited message again", async () => {
+  const { m, db, notices } = moderation({
+    modSettings: { words: "badword" },
+    chatFeed: { f1: { chatID: "c1" }, f2: { chatID: "c2" }, f3: { chatID: "c3" } },
+    chatData: { c1: { id: "eve", txt: "fine" }, c2: { id: "eve", txt: "fine too" }, c3: { id: "mod", txt: "ok" } }
+  }, { eve: { username: "Eve" }, mod: { mod: true } });
+  m.start();
+  await new Promise((r) => setTimeout(r, 10));
+  await db.ref().update({ "chatData/c1/txt": "now a badword", "chatData/c1/edited": NOW, "chatFeed/f1/edited": NOW });
+  await db.ref().update({ "chatData/c2/txt": "still lovely", "chatData/c2/edited": NOW, "chatFeed/f2/edited": NOW });
+  await db.ref().update({ "chatData/c3/txt": "a badword from a mod", "chatData/c3/edited": NOW, "chatFeed/f3/edited": NOW });
+  await new Promise((r) => setTimeout(r, 10));
+  const st = db.get("");
+  assert.equal(st.chatFeed.f1.hidden, true, "a word edited in is hidden");
+  assert.equal(st.chatFeed.f2.hidden, undefined);
+  assert.equal(st.chatFeed.f3.hidden, undefined, "mods aren't filtered");
+  assert.deepEqual(notices.map((n) => n[0]), ["eve"]);
+  assert.equal(Object.values(st.modLog)[0].name, "Eve");
+});
+
 test("prune clears expired mutes and old log entries", async () => {
   const { m, db } = moderation({
     muted: { a: { until: NOW - 120000, by: "m", at: 1 }, b: { until: NOW + 60000, by: "m", at: 1 } },
