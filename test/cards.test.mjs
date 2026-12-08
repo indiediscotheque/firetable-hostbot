@@ -67,6 +67,10 @@ test("cards: a card's rating is 1–9 and its temperature mostly 110–129, some
 test("cards: the DJ's avatar as the room draws them today", () => {
   assert.deepEqual(cardAvatar({}, "robohash:set2", null), { avs: "robohash:set2", set: "set2" });
   assert.equal(cardAvatar(undefined, "robohash:set1", null).set, "set1", "someone not in users/ still gets the room's");
+  const bm = "2.5.7.12.3.30.4.40.10.1.20.18.21.8.40.9.1.33.20", on = { boulet: bm, bouletOn: true };
+  assert.deepEqual(cardAvatar(on, null, null), { avs: "bouletmaton", set: "set1", bm }, "the room's default: the DJ's own Bouletmaton");
+  assert.deepEqual(cardAvatar({}, null, null), { avs: "robohash:set1", set: "set1" }, "a DJ without one: a robot bust");
+  assert.deepEqual(cardAvatar(on, "robohash:set1", null), { avs: "robohash:set1", set: "set1" }, "a supermod's robot busts cover Bouletmatons");
 });
 
 test("cards: !printcard prints the song playing now, numbered, and the room hears it with a GRAB button", async () => {
