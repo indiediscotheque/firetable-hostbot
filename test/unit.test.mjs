@@ -1371,6 +1371,27 @@ test("site health: errors group by what and where, vitals take the 75th percenti
   assert.match(quiet.markdown, /None reported/);
 });
 
+test("site health: database keys fold into one row, the browser's ResizeObserver note is left out, a script that didn't load is the connection until most visits", async () => {
+  const denied = (k) => "Unhandled: Error: permission_denied at /chatData/" + k + "/reactions: Client doesn't have permission to access the desired data.";
+  assert.equal(health.foldKeys(denied("-P819smZtGoE0gcSjoHG")), denied("<key>"));
+  assert.equal(health.foldKeys("at /users/-short/x"), "at /users/-short/x", "only a database key's length");
+  const errors = {
+    a: { m: denied("-P819smZtGoE0gcSjoHG"), f: "", at: 1 },
+    b: { m: denied("-P81UFxxMYg-jMKNvsKT"), f: "", at: 2 },
+    c: { m: "ResizeObserver loop completed with undelivered notifications.", f: "", at: 3 },
+    d: { m: "A script didn't load", f: "js/chat.js?v=0123456789", at: 4 }
+  };
+  const g = health.groupErrors(errors);
+  assert.deepEqual(g.map((x) => x.m + "×" + x.count), [denied("<key>") + "×2", "A script didn't load×1"]);
+  const r = await health.report({ errors, vitals: {}, days: 7, live: async () => ({ where: "", live: true }) });
+  assert.deepEqual(r.problems, ["2× " + denied("<key>")], "one visit's script that didn't load isn't the site's");
+  assert.match(r.markdown, /A script didn't load \| js\/chat\.js \| the connection, 1×/);
+  const many = {};
+  for (let i = 0; i < 20; i++) many["m" + i] = { m: "A script didn't load", f: "js/chat.js?v=0123456789", at: i };
+  const r2 = await health.report({ errors: many, vitals: {}, days: 7, live: async () => ({ where: "", live: false }) });
+  assert.deepEqual(r2.problems, ["20× A script didn't load: js/chat.js"]);
+});
+
 // ─── Seasons from the site (lib/seasons.js) ─────────────────────────────────
 const seasons = require("../lib/seasons.js");
 
