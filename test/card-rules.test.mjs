@@ -22,13 +22,14 @@ function fakeDb(list, o = {}) {
     limitToLast: (n) => ({ once: async () => snap(Object.fromEntries(Object.entries(cards).sort().slice(-n))) }),
     orderByKey: () => ({ startAt: (k) => ({ once: async () => snap(pick(([key]) => key >= k)) }) }),
     orderByChild: (child) => ({
-      equalTo: (v) => ({
-        once: async () => {
+      equalTo: (v) => {
+        const once = async () => {
           queries.push(v);
           if (o.lookupFails) throw new Error("no index");
           return snap(pick(([, c]) => c[child] === v));
-        }
-      })
+        };
+        return { once, limitToFirst: () => ({ once }) };
+      }
     })
   });
   return { ref, cards, queries };
@@ -121,4 +122,45 @@ test("cards: !printcard that breaks a rule says why; an automatic one is skipped
   assert.match(logs[0], /no fresh card \(the last 2 cards were both Ana's\)/);
   assert.equal(pushed.length, 0);
   await tick();
+});
+
+test("card rules: a DJ's first card ever is their rookie card", async () => {
+  const fillers = Array.from({ length: 40 }, (_, i) => song("x" + i, "f" + i));
+  const { r, db } = rules([song("old", "o1")].concat(fillers));
+  assert.equal(await r.isRookie("new"), true, "never had one");
+  assert.equal(await r.isRookie("x3"), false, "one among the recent cards");
+  assert.equal(await r.isRookie("old"), false, "one long ago, found by looking up the DJ");
+  assert.equal(await r.isRookie("bot"), false, "never the bot");
+  r.printed(song("new", "n1"));
+  const asked = db.queries.length;
+  assert.equal(await r.isRookie("new"), false, "only the first");
+  assert.equal(db.queries.length, asked, "known now: no lookup");
+  const failing = rules([], { lookupFails: true });
+  assert.equal(await failing.r.isRookie("new"), false, "unsure: not a rookie card");
+});
+
+test("cards: a rookie card is stamped and announced as one", async () => {
+  const said = [], pushed = [];
+  let count = 0;
+  const db = () => ({
+    ref: () => ({
+      transaction: async (fn) => { count = fn(count); return { committed: true, snapshot: { val: () => count } }; },
+      push: (val, done) => { pushed.push(val); setImmediate(() => done(null)); return { key: "k" + pushed.length }; }
+    })
+  });
+  const room = { song: { cid: "abc", djid: "ana", djname: "Ana", artist: "Phoenix", title: "1901" }, users: {}, talk: (t) => said.push(t) };
+  let first = true;
+  const cards = createCards(room, {
+    db, colors: () => ({ color: "#000", txt: "#fff" }), avatarStyle: () => ({ room: null, forced: null }), random: () => 0, log: () => {},
+    rules: { check: async () => "", isRookie: async () => first, printed: () => { first = false; } }
+  });
+  await cards.print();
+  await tick();
+  assert.equal(pushed[0].rookie, true);
+  assert.equal(said[0], "A new trading card has been printed: Ana's rookie card!");
+  room.song.cid = "def";
+  await cards.print();
+  await tick();
+  assert.ok(!pushed[1].rookie, "the next isn't");
+  assert.equal(said[1], "A new trading card has been printed!");
 });

@@ -184,8 +184,9 @@ const scenarios = {
     await sleep(1500);
     let st = await get("/");
     const printed = Object.values(st.chatData).find((c) => c.id === BOT && c.grab);
-    check(printed && printed.txt === "A new trading card has been printed!" && st.cards[printed.grab] && st.cards[printed.grab].owner === false,
+    check(printed && /^A new trading card has been printed: .+'s rookie card!$/.test(printed.txt) && st.cards[printed.grab] && st.cards[printed.grab].owner === false,
       "a printed card comes with a GRAB button, not \"type !grab\"");
+    check(printed && st.cards[printed.grab].rookie === true, "the DJ's first card is their rookie card, and the room hears so");
     await grabFor("dj2", "!grab " + printed.grab);
     await sleep(800);
     await grabFor("boss", "!grab " + printed.grab); // a moment too slow
