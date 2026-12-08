@@ -20,6 +20,7 @@ Needs Node.js 22 or newer (`node -v`); on an older one the bot stops at startup 
 | `SOUNDCLOUD_KEY` | SoundCloud web client id, for checking SoundCloud tracks (see [soundcloud](#soundcloud); keep it as is) |
 | `SOUNDCLOUD_CLIENT_ID` / `SOUNDCLOUD_CLIENT_SECRET` | optional, leave unset: a registered SoundCloud app, to use SoundCloud's official API instead (see [soundcloud](#soundcloud)) |
 | `AUTODJ` | autopilot DJ, on unless set to `false` |
+| `CARD_DROPS` | surprise cards for DJs back after a while and lost cards turning up, on unless set to `false` (see [trading cards](#trading-cards)) |
 | `TRACKBROKEN_MESSAGES` | `true` to tell a DJ in chat when their song is broken or blocked (off by default) |
 | `LASTFM_APIKEY` / `LASTFM_SECRET` / `LASTFM_SESSIONKEY` / `LASTFM_USERNAME` | optional: scrobble plays to last.fm (`LASTFM_SECRET` is the API key's "Shared secret" at last.fm/api/accounts) |
 | `SITE_URL` | the firetable-user site's address; the bot follows its seasons from there (see [seasons](#seasons)) |
@@ -413,6 +414,12 @@ The bot doesn't @ping people in chat. What's meant for one person (someone gave 
 ## trading cards
 Now and then (or with a supermod's `!printcard`) the bot prints a card of the song playing. Its chat message carries the card's id (`grab`), and the site shows a big GRAB button under it. The button sends `!grab <card id>` as a hidden bot command; typing `!grab` still works and takes whichever card is up. The first one gets the card and the room sees "<name> grabbed the card!" with the card. Anyone too late, or grabbing a card that a newer one replaced, gets a private notice and their button greys out. Needs the latest `firebase-rules.json` published (the `grab` field on chat messages); until then the log says so once and the bot asks for `!grab` in chat as before.
 
+**Surprise cards** (`lib/card-drops.js`): a DJ back on the decks after 3 days or more, or DJing here for the first time, may get a card of their song, printed at a random moment in the middle of it, with a greeting ("Welcome back, Ana!…"). The chance is highest on their first songs back and halves every 45 minutes; 4 hours in, it's over until they're away again. On average a visit after 3+ days brings about 0.6 cards and a first visit or one after a month or more about 1.2, before the conditions and caps below. A card prints only while the DJ is green (on the site, tab open, not idle) and at least two members are green, so someone's there to grab it; a new DJ or one back after a month gets theirs alone too. Caps per DJ: 2 automatic cards in any 24 hours and 6 in any 30 days, fresh-track cards (1 in 15 songs new to the room, stamped `auto: "fresh"`) counted in both. Neither cap ever stops a fresh-track card or a supermod's `!printcard` (which counts toward neither). Room-wide, automatic cards are at least 10 minutes apart. Each DJ's record is `cardDrops/djs/<uid>` (only the bot reads it); the first start reads the play log's last month once (`cardDrops/seeded`) so nobody counts as new on day one.
+
+**Lost cards** (`lib/lost-cards.js`): while 3 or more members are green, a card nobody grabbed turns up again now and then, shown in chat with its GRAB button: a random wait averaging 75 minutes (never under 30), at most 4 in any 24 hours, never within 10 minutes of another automatic card or a card just put up. It picks among the newest 50 unclaimed cards, never one printed in the last 15 minutes.
+
+Both need the latest `firebase-rules.json` published (`cardDrops`); until then the log says so and neither prints. `CARD_DROPS=false` turns both off; fresh-track cards and `!printcard` are unaffected.
+
 ## last.fm
 With the `LASTFM_*` settings, each song is sent to last.fm as "now playing" and scrobbled when it ends, or when it's skipped after playing long enough by last.fm's rule (longer than 30 seconds, and played for half its length or 4 minutes).
 
@@ -464,6 +471,9 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/moderation.js` | the word filter, mute notices, what someone muted or new may run, and the mod log |
 | `lib/decks.js` | locked decks, `!move`, and the track length limit |
 | `lib/cards.js` | trading cards: printing one (now and then for a new song, or `!printcard`), the first `!grab`, and `cardSpecial` |
+| `lib/card-drops.js` | surprise cards for DJs back after a while, and every DJ's caps on automatic cards |
+| `lib/lost-cards.js` | unclaimed cards turning up again while the room is lively |
+| `lib/trimmed-list.js` | Recent plays and Fresh, kept to their length |
 | `lib/themevote.js` | `!theme`'s vote: a minute to say 1, and 4 votes set it |
 | `lib/away.js` | away DJs: the "are you there?" for DJs who left, the bus a while later, and "welcome back" |
 | `lib/say.js` | what the bot says: `talk` (chat, in one write) and `notify` (a notice and a push for one person), each falling back while the rules don't allow it yet |

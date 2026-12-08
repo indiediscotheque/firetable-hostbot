@@ -178,6 +178,7 @@ var loadRoom = function() {
     started = true;
     markChatReady();
     heartbeat.start();
+    cardDrops.load().then(function() { lostCards.start(); });
   });
 };
 
@@ -506,6 +507,7 @@ var beginSong = function(seq, listRef, key, track, songInfo) {
   firebase.database().ref("songToPlay").set(songInfo);
   repeats.played(songInfo); // passed over in everyone's lists for the next few hours
   lastfm.started(songInfo);
+  cardDrops.started(songInfo); // maybe a surprise card for a DJ who's back (lib/card-drops.js)
   // keep everything saved with the track, and remember SoundCloud artwork /
   // page URL learned just now
   var songBack = Object.assign({}, track, {
@@ -585,36 +587,8 @@ var logPlay = function(s, ranOut, fires) {
   });
 };
 
-// A list the bot keeps to a fixed length: Recent plays (500) and Fresh (100).
-// A listener keeps its keys, so the list downloads once at startup and then
-// only changes, instead of the whole list after every song.
-var trimmedList = function(path, max) {
-  var ref = firebase.database().ref(path);
-  var keys = [];
-  ref.on("child_added", function(snap) {
-    keys.push(snap.key);
-    if (keys.length > 1 && keys[keys.length - 2] > snap.key) keys.sort();
-  });
-  ref.on("child_removed", function(snap) {
-    var i = keys.indexOf(snap.key);
-    if (i !== -1) keys.splice(i, 1);
-  });
-  return {
-    /** Save `entry`; resolves its key (null if it couldn't be saved). */
-    add: function(entry) {
-      var pushed = ref.push(entry);
-      var saved = pushed.then(function() { return pushed.key; }, function(err) {
-        console.log("couldn't save to " + path + ":", err.message);
-        return null;
-      });
-      // oldest first (push keys sort by time)
-      keys.slice(0, Math.max(0, keys.length - max)).forEach(function(key) {
-        ref.child(key).remove();
-      });
-      return saved;
-    }
-  };
-};
+// Recent plays (500) and Fresh (100), kept to length (lib/trimmed-list.js)
+var trimmedList = function(path, max) { return require("./lib/trimmed-list").trimmedList(firebase.database(), path, max); };
 var recentPlays = trimmedList("songHistory", 500);
 
 /**
@@ -711,7 +685,7 @@ var startSong = function(noPrevPlay) {
       var isNew = newMusicCheck(newEntry);
       if (isNew) {
 
-        if (Math.floor(Math.random() * 15) == 5) cards.print(newEntry);
+        if (Math.floor(Math.random() * 15) == 5) cards.print(newEntry, { kind: "fresh" });
 
         // NEW MUSIC
         freshPlays.add(newEntry);
@@ -1620,9 +1594,14 @@ var cards = require("./lib/cards").createCards(room, {
   colors: function() { return colors; },
   avatarStyle: function() {
     return { room: roomAvatarChoice || normalizeAvatarStyle(siteSeasons.avatarset()), forced: siteSeasons.forcedAvatarStyle() };
-  }
+  },
+  printed: function(card, kind) { cardDrops.printed(card, kind); } // fresh and surprise cards count toward a DJ's caps
 });
 cards.start();
+// Surprise cards for DJs back after a while, and lost cards turning up again (lib/card-drops.js, lib/lost-cards.js)
+var cardsAuto = process.env.CARD_DROPS !== "false";
+var cardDrops = require("./lib/card-drops").createCardDrops(room, { db: function() { return firebase.database(); }, now: serverNow, print: cards.print, enabled: cardsAuto });
+var lostCards = require("./lib/lost-cards").createLostCards(room, { db: function() { return firebase.database(); }, now: serverNow, cards: cards, drops: cardDrops, enabled: cardsAuto });
 // !theme's vote (lib/themevote.js)
 var themevote = require("./lib/themevote").createThemeVote(room);
 var bus = require("./lib/bus").createBus(room);
