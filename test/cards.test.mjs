@@ -47,7 +47,7 @@ function setup(o = {}) {
     db,
     colors: () => ({ color: "#123456", txt: "#fff" }),
     avatarStyle: () => ({ room: "robohash:set2", forced: null }),
-    random: () => 0,
+    random: o.random || (() => 0),
     log: (...a) => logs.push(a.join(" "))
   });
   return { cards, data, said, notes, logs, listeners };
@@ -104,11 +104,12 @@ test("cards: the first !grab gets it; a button for a card that's gone says so, q
   assert.deepEqual([s.said[1].t, s.said[1].card], ["Cy grabbed the card!", "card1"]);
   assert.equal(s.cards.forGrabs(), null);
 
+  assert.deepEqual([s.notes[0].uid, s.notes[0].t, s.notes[0].opts.kind], ["dj2", "Cy grabbed your card of Phoenix – 1901!", "card-grabbed"], "the DJ on it hears who has it");
   s.cards.give("u2", "Di", "card1");
-  assert.equal(s.notes[0].uid, "u2");
-  assert.equal(s.notes[0].opts.kind, "grab-missed");
+  assert.equal(s.notes[1].uid, "u2");
+  assert.equal(s.notes[1].opts.kind, "grab-missed");
   s.cards.give("u3", "Ed", "");
-  assert.equal(s.notes.length, 1, "a typed !grab with nothing to grab: nothing said");
+  assert.equal(s.notes.length, 2, "a typed !grab with nothing to grab: nothing said");
   assert.equal(s.data.cards.card1.owner, "u1");
 });
 
@@ -136,4 +137,36 @@ test("cards: a card that can't be printed or given is logged, and nobody's told 
   await tick();
   assert.match(p.logs[0], /couldn't print a card: refused/);
   assert.equal(p.cards.forGrabs(), null, "not printed: nothing to grab");
+});
+
+test("cards: a DJ's own new card is the room's for a minute; their rookie card is theirs to grab straight away", async () => {
+  const s = setup();
+  await s.cards.print({ dj: "Ben", djid: "dj2", cid: "xyz", title: "1901", artist: "Phoenix", colors: { color: "#000", txt: "#fff" } });
+  await tick();
+  s.cards.give("dj2", "Ben", "card1");
+  assert.equal(s.data.cards.card1.owner, false, "not yet");
+  assert.equal(s.notes[0].opts.kind, "grab-wait");
+  assert.match(s.notes[0].t, /^That's your own card: give the room a minute\. You can grab it in (59|60) seconds/);
+  assert.equal(s.cards.forGrabs(), "card1", "still up for the room");
+  await s.cards.give("u1", "Cy", "card1");
+  assert.equal(s.data.cards.card1.owner, "u1", "anyone else can");
+
+  const realNow = Date.now;
+  await s.cards.print({ dj: "Ben", djid: "dj2", cid: "abc", title: "Lisztomania", artist: "Phoenix", colors: { color: "#000", txt: "#fff" } });
+  await tick();
+  Date.now = () => realNow() + 61000;
+  try { await s.cards.give("dj2", "Ben", "card2"); } finally { Date.now = realNow; }
+  assert.equal(s.data.cards.card2.owner, "dj2", "a minute on, the DJ may take it");
+});
+
+test("cards: 1 in 50 cards is a foil, and the room hears so", async () => {
+  const s = setup({ random: () => 0.99 });
+  await s.cards.print();
+  await tick();
+  assert.equal(s.data.cards.card1.foil, true);
+  assert.equal(s.said[0].t, "A new trading card has been printed! It's a foil!");
+  const plain = setup();
+  await plain.cards.print();
+  await tick();
+  assert.ok(!plain.data.cards.card1.foil);
 });

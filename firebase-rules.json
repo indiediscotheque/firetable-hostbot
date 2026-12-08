@@ -553,6 +553,7 @@
           "plays": { ".validate": "newData.isNumber()" },
           "ms": { ".validate": "newData.isNumber()" },
           "anniv": { ".validate": "newData.isNumber()" },
+          "since": { ".validate": "newData.isNumber()" },
           "$other": { ".validate": false }
         }
       },
@@ -593,6 +594,7 @@
         "state": { ".validate": "newData.isString() && newData.val().matches(/^(open|accepted|declined|cancelled|done|failed|expired)$/)" },
         "why": { ".validate": "newData.isString() && newData.val().length <= 200" },
         "notified": { ".validate": "newData.isBoolean()" },
+        "told": { ".validate": "newData.isBoolean()" },
         "$other": { ".validate": false }
       }
     },

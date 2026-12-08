@@ -178,7 +178,7 @@ var loadRoom = function() {
     started = true;
     markChatReady();
     heartbeat.start();
-    cardDrops.load().then(function() { lostCards.start(); });
+    cardRoom.load();
   });
 };
 
@@ -507,7 +507,7 @@ var beginSong = function(seq, listRef, key, track, songInfo) {
   firebase.database().ref("songToPlay").set(songInfo);
   repeats.played(songInfo); // passed over in everyone's lists for the next few hours
   lastfm.started(songInfo);
-  cardDrops.started(songInfo); // maybe a surprise card for a DJ who's back (lib/card-drops.js)
+  cardRoom.started(songInfo); // a surprise, milestone or anniversary card may print during it (lib/card-room.js)
   // keep everything saved with the track, and remember SoundCloud artwork /
   // page URL learned just now
   var songBack = Object.assign({}, track, {
@@ -559,32 +559,9 @@ var nextSong = function(noPrevPlay) {
   startSong(noPrevPlay);
 };
 
-// Every play, for good: Recent keeps only the last 500, so this is the room's
-// history of who played what when (read by tools/history; only the bot can
-// read or write it, so nobody's browser ever downloads it).
+// Every play, for good, in playLog (lib/play-log.js)
 var logPlay = function(s, ranOut, fires) {
-  if (!s || !s.cid || !s.started) return;
-  var entry = {
-    k: s.type + "" + s.cid,
-    a: s.artist || null,
-    t: s.title || null,
-    s: s.songId || null,
-    dj: s.djname || null,
-    djid: s.djid || null,
-    w: s.started,
-    d: s.duration || null,
-    p: Math.max(0, Math.round((serverNow() - s.started) / 1000)),
-    sk: !ranOut,
-    // the room's theme when it played, for theme nights in Discover
-    th: typeof theme === "string" && theme ? theme.slice(0, 80) : null,
-    // the room's !hot fires on it (Discover shows them; charts never count them)
-    f: fires > 0 ? fires : null
-  };
-  firebase.database().ref("playLog").push(JSON.parse(JSON.stringify(entry))).then(function() {
-    discoverPlayed();
-  }, function(err) {
-    console.log("play log error:", err && err.message);
-  });
+  require("./lib/play-log").logPlay(firebase.database(), s, { ranOut: ranOut, fires: fires, now: serverNow(), theme: theme, done: discoverPlayed });
 };
 
 // Recent plays (500) and Fresh (100), kept to length (lib/trimmed-list.js)
@@ -683,13 +660,8 @@ var startSong = function(noPrevPlay) {
       recentPlays.add(newEntry).then(function(key) { if (key) playGenre("songHistory/" + key, newEntry); });
       logPlay(song, songRanOut, songFires);
       var isNew = newMusicCheck(newEntry);
-      if (isNew) {
-
-        if (Math.floor(Math.random() * 15) == 5) cards.print(newEntry, { kind: "fresh" });
-
-        // NEW MUSIC
-        freshPlays.add(newEntry);
-      }
+      if (isNew) freshPlays.add(newEntry); // NEW MUSIC
+      cardRoom.ended(newEntry, songFires, isNew); // a hot-streak or first-play card (lib/card-moments.js)
     }
   }
   lastfm.ended(songRanOut); // scrobble the song that just ended, if it played long enough
@@ -1006,6 +978,7 @@ usersRef.on("child_changed", function(snap) {
     swapper().online(snap.key).catch(function() {});
   }
   if (snap.key === botid) keepBotOnline();
+  cardRoom.userChanged(snap.key, before, u); // sharing their rookie card turned on or off
   autoDJ.check(); // the bot needs its own profile before it can sit down
   stagePub.changed();
 });
@@ -1567,6 +1540,7 @@ var room = {
   get lightsCommand() { return lightsCommand; },
   get gts() { return gts; },
   get giveCard() { return cards.give; },
+  get gotCard() { return cardRoom.gotCard; },
   get genrePlaylistsRunning() { return genrePlaylistsRunning; },
   get genrePlaylistsOn() { return genrePlaylistsOn; },
   get genrePlaylists() { return genrePlaylists; },
@@ -1588,24 +1562,14 @@ var autoDJ = autopilot.createAutoDJ(room, {
   enabled: autopilot.enabledBy(process.env.AUTODJ)
 });
 autoDJ.load();
-// Trading cards: printed now and then for a new song, or on !printcard; the first !grab gets one (lib/cards.js)
 // never the same card twice, a third of one DJ in a row, or the bot's songs past 2 a month; who's a rookie (lib/card-rules.js)
-var cardRules = require("./lib/card-rules").createCardRules({ db: function() { return firebase.database(); }, botid: function() { return botid; }, now: serverNow,
-  nameOf: function(uid) { return (users[uid] || {}).username; }, others: function(uid) { return cardDrops.othersActive(uid); } });
-var cards = require("./lib/cards").createCards(room, {
-  db: function() { return firebase.database(); },
-  colors: function() { return colors; },
-  avatarStyle: function() {
-    return { room: roomAvatarChoice || normalizeAvatarStyle(siteSeasons.avatarset()), forced: siteSeasons.forcedAvatarStyle() };
-  },
-  // fresh and surprise cards count toward a DJ's caps; every card passes the card rules
-  printed: function(card, kind) { cardDrops.printed(card, kind); }, rules: cardRules
+// Trading cards: printing, !grab, surprise and special cards, trades, sets (lib/card-room.js)
+var cardRoom = require("./lib/card-room").createCardRoom(room, {
+  db: function() { return firebase.database(); }, now: serverNow, colors: function() { return colors; }, botid: function() { return botid; }, env: process.env,
+  avatarStyle: function() { return { room: roomAvatarChoice || normalizeAvatarStyle(siteSeasons.avatarset()), forced: siteSeasons.forcedAvatarStyle() }; }
 });
+var cards = cardRoom.cards;
 cards.start();
-// Surprise cards for DJs back after a while, and lost cards turning up again (lib/card-drops.js, lib/lost-cards.js)
-var cardsAuto = process.env.CARD_DROPS !== "false";
-var cardDrops = require("./lib/card-drops").createCardDrops(room, { db: function() { return firebase.database(); }, now: serverNow, print: cards.print, enabled: cardsAuto, isRookie: cardRules.isRookie });
-var lostCards = require("./lib/lost-cards").createLostCards(room, { db: function() { return firebase.database(); }, now: serverNow, cards: cards, drops: cardDrops, enabled: cardsAuto });
 // !theme's vote (lib/themevote.js)
 var themevote = require("./lib/themevote").createThemeVote(room);
 var bus = require("./lib/bus").createBus(room);
