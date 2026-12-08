@@ -242,6 +242,16 @@ await expect("DENIED", "people write the search cache", eve.ref("swapCache/abc")
 await expect("ALLOWED", "bot marks people as scanned", db("bot").ref("swapScans").update({ eve: Date.now(), bob: Date.now() }));
 await expect("DENIED", "scan marks that aren't times", db("bot").ref("swapScans/eve").set("yesterday"));
 await expect("DENIED", "people read or change scan marks", eve.ref("swapScans/eve").set(0));
+// surprise cards (lib/card-drops.js): each DJ's visits and automatic cards, the bot's alone
+await expect("ALLOWED", "bot notes a DJ's visit", db("bot").ref("cardDrops/djs/eve").update({ last: Date.now(), back: Date.now(), gap: -1 }));
+await expect("ALLOWED", "bot counts an automatic card", db("bot").ref("cardDrops/djs/eve/cards/" + Date.now()).set("surprise"));
+await expect("ALLOWED", "bot notes it read the play log", db("bot").ref().update({ "cardDrops/seeded": Date.now(), "cardDrops/djs/bob/last": 5, "cardDrops/djs/bob/back": 5, "cardDrops/djs/bob/gap": 0 }));
+await expect("DENIED", "an automatic card of another kind", db("bot").ref("cardDrops/djs/eve/cards/1").set("mod"));
+await expect("DENIED", "an automatic card keyed by anything but a time", db("bot").ref("cardDrops/djs/eve/cards/x1").set("fresh"));
+await expect("DENIED", "a visit that isn't a time", db("bot").ref("cardDrops/djs/eve/last").set("today"));
+await expect("DENIED", "extra fields in a DJ's record", db("bot").ref("cardDrops/djs/eve/junk").set(1));
+await expect("DENIED", "people read card drops", eve.ref("cardDrops/djs/eve").once("value"));
+await expect("DENIED", "people clear their own caps", eve.ref("cardDrops/djs/eve/cards").remove());
 // the bot's YOUTUBE MUSIC playlist sync (lib/ytmsync.js)
 await expect("ALLOWED", "bot makes its YOUTUBE MUSIC playlist", db("bot").ref("playlists/bot/ytm").set({ name: "YOUTUBE MUSIC" }));
 await expect("ALLOWED", "bot adds a track with its length and when it joined", db("bot").ref("playlists/bot/ytm/list/k1").set({ type: 1, cid: "fa5IWHDbftI",

@@ -531,12 +531,29 @@
     "cards": {
       ".read": "(auth != null && root.child('users/' + auth.uid + '/hostbot').val() == true) || (query.orderByChild == 'owner' && query.equalTo != null) || (query.limitToLast != null && query.limitToLast <= 50)",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
-      ".indexOn": ["owner"],
+      ".indexOn": ["owner", "cid"],
       "$cardid": { ".read": true }
     },
     "cardCount": {
       ".read": true,
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+    },
+    "cardDrops": {
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "seeded": { ".validate": "newData.isNumber()" },
+      "djs": {
+        "$uid": {
+          "last": { ".validate": "newData.isNumber()" },
+          "back": { ".validate": "newData.isNumber()" },
+          "gap": { ".validate": "newData.isNumber()" },
+          "cards": {
+            "$at": { ".validate": "$at.matches(/^[0-9]{1,15}$/) && (newData.val() == 'fresh' || newData.val() == 'surprise')" }
+          },
+          "$other": { ".validate": false }
+        }
+      },
+      "$other": { ".validate": false }
     },
     "tagUpdate": {
       ".read": true,
