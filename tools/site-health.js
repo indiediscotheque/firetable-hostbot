@@ -8,7 +8,8 @@
 //     and on computers, rated as Google rates them
 // Prints Markdown (and writes it to the GitHub job summary). Exits 1 when the
 // site needs a look: an error in a script that's still live, or a vital
-// rated poor over enough visits. Run by .github/workflows/site-health.yml;
+// rated poor over enough visits, or a script that didn't load on that many
+// (fewer: visitors' connections). Run by .github/workflows/site-health.yml;
 // by hand: node tools/site-health.js [--days 7]  (needs the bot's .env and
 // SITE_URL for the source maps).
 "use strict";
@@ -114,6 +115,18 @@ function fmt(name, value) {
   return name === "cls" ? value.toFixed(2) : Math.round(value) + " ms";
 }
 
+// the browser putting off a resize to the next frame: harmless, nothing to fix
+// (the site leaves it out since December 2026; older reports still have it)
+var NOT_OURS = /ResizeObserver loop/i;
+// what the site says when one of its own scripts didn't load (js/telemetry.js):
+// the visitor's connection or the host, not the code, unless it's most visits
+var DIDNT_LOAD = "A script didn't load";
+
+/** A database key in a message (chatData/-Nx…/reactions) as <key>, so one error is one row. */
+function foldKeys(m) {
+  return String(m || "").replace(/\/-[A-Za-z0-9_-]{19}(?![A-Za-z0-9_-])/g, "/<key>");
+}
+
 /**
  * Errors grouped by what and where, most reported first.
  * @param {Object} reports - clientErrors
@@ -122,9 +135,11 @@ function groupErrors(reports) {
   var groups = {};
   Object.keys(reports || {}).forEach(function(id) {
     var r = reports[id] || {};
+    var m = foldKeys(r.m);
+    if (NOT_OURS.test(m)) return;
     var file = splitFile(r.f);
-    var key = [r.m, file.path, r.l, r.c].join("|");
-    var g = groups[key] || (groups[key] = { m: r.m || "", path: file.path, v: file.v, l: r.l || 0, c: r.c || 0, st: r.st || "", count: 0, last: 0, browsers: {}, pages: {} });
+    var key = [m, file.path, r.l, r.c].join("|");
+    var g = groups[key] || (groups[key] = { m: m, path: file.path, v: file.v, l: r.l || 0, c: r.c || 0, st: r.st || "", count: 0, last: 0, browsers: {}, pages: {} });
     g.count++;
     if ((r.at || 0) > g.last) { g.last = r.at || 0; g.v = file.v; g.st = r.st || g.st; }
     if (r.b) g.browsers[r.b] = (g.browsers[r.b] || 0) + 1;
@@ -177,9 +192,10 @@ async function report(d) {
     lines.push("| times | error | where | still live | browsers | pages |", "|---:|---|---|---|---|---|");
     for (var i = 0; i < groups.length && i < 40; i++) {
       var g = groups[i];
-      var at = await d.live(g);
-      if (at.live) problems.push(g.count + "× " + g.m);
-      lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (at.live ? "**yes**" : "no, since replaced") + " | " +
+      var unloaded = g.m === DIDNT_LOAD;
+      var at = unloaded ? { where: g.path, live: g.count >= MIN_VISITS } : await d.live(g);
+      if (at.live) problems.push(g.count + "× " + g.m + (unloaded ? ": " + g.path : ""));
+      lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.live ? "**yes**" : "no, since replaced") + " | " +
         esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
     }
     if (groups.length > 40) lines.push("", "…and " + (groups.length - 40) + " more.");
@@ -242,4 +258,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main: main, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
+module.exports = { main: main, foldKeys: foldKeys, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
