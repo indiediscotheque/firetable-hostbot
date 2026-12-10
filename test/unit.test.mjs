@@ -1475,9 +1475,30 @@ const seat = (id) => ({ name: id, id, plays: 0 });
 test("commands: every one belongs to one group and is a function", () => {
   const names = commandGroups.flatMap((g) => Object.keys(g));
   assert.equal(new Set(names).size, names.length, "no command in two groups");
-  assert.equal(names.length, 71);
+  assert.equal(names.length, 72);
   for (const g of commandGroups) for (const [name, fn] of Object.entries(g)) assert.equal(typeof fn, "function", "!" + name);
   for (const n of ["addme", "removeme", "skip", "theme", "suggest", "flag", "bpm", "fixtags", "grab", "dance", "ytsync", "swaps", "links", "countdown"]) assert.ok(names.includes(n), "!" + n);
+});
+
+test("commands: !release says the song's original release; mods correct a field, which wins", async () => {
+  const set = [];
+  const info = { y: 2007, l: "Modular Recordings", ys: "mb", ls: "mb", alb: "In Ghost Colours", cc: "AU" };
+  const release = { trackOf: async () => "t1", read: async () => info, publish: () => set.push("published"), lookupAgain: async () => info };
+  const firebase = { database: () => ({ ref: (p) => ({ child: (c) => ({ set: async (v) => { set.push(p + "/" + c + "=" + v); info.fix = { ...(info.fix || {}), [c.split("/")[1]]: v }; } }) }) }) };
+  const room = fakeRoom([], { release, firebase, song: { type: 1, cid: "abc" } });
+  say(room, "u1", "!release");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(room.said.pop(), "🇦🇺 In Ghost Colours · Modular Recordings · 2007 (from MusicBrainz).");
+  say(room, "u1", "!release label Not Mine");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(!set.length, "only mods correct it");
+  say(room, "mod", "!release cat MODCD050");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(set, ["releaseInfo/t1/fix/cat=MODCD050", "published"]);
+  assert.equal(room.said.pop(), "Saved: 🇦🇺 In Ghost Colours · Modular Recordings MODCD050 · 2007 (from MusicBrainz and a mod).");
+  say(room, "mod", "!release year 1850");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(room.said.pop(), "A year like 2008.");
 });
 
 test("commands: while the year-end countdown holds the decks, what it turns down doesn't run; !countdown goes to it", () => {
