@@ -100,6 +100,30 @@ test("Discover plays a song's YouTube Music audio track, else a working copy of 
   assert.match(dp.summary(s), /2 now play another copy \(1 YouTube Music, 1 SoundCloud/);
 });
 
+test("the countdown's lists come first: each year's songs, by rank, its bonus songs too, get their audio track or a working copy", async () => {
+  // 2025's number one is a music video YouTube Music has as an audio track; 2024's is the library's broken MGMT upload
+  // (the room's SoundCloud copy plays); its bonus song is fine. Every year is a page of Discover's all year
+  const db = fakeDb({
+    discover: { lib: { meta: { songs: SONGS.length, songsHash: "h1" }, songs: { 0: SONGS } } },
+    countdown: { info: { key: "2026", status: "planned" }, years: {
+      2024: { 1: { rank: 1, a: "MGMT", t: "Kids", type: 1, cid: "gone0000001" }, about: { backfilled: true } },
+      2025: { 2: { rank: 2, a: "Phoenix", t: "Lisztomania", type: 1, cid: "good0000001" }, 1: { rank: 1, a: "Beach House", t: "Space Song", type: 1, cid: "vid00000001" },
+        bonus: { 0: { rank: 3, a: "Robyn", t: "Dancing On My Own", type: 1, cid: "chart000001" } } },
+      rehearsal: { 1: { rank: 1, a: "Not", t: "Real", type: 1, cid: "rehearse001" } }
+    } }
+  });
+  const { job: j, calls } = job(db);
+  await j.pass();
+  // newest year first, by rank, then its bonus songs; then the earlier year; then the library
+  assert.deepEqual(calls.verify[0].slice(0, 4), ["vid00000001", "good0000001", "chart000001", "gone0000001"]);
+  assert.ok(!calls.verify.flat().includes("rehearse001"), "a rehearsal's songs aren't a list anyone sees");
+  const play = db.get("discover/play");
+  assert.equal(play["1vid00000001"].c, "ytm00000001");
+  assert.equal(play["1vid00000001"].k, "a");
+  assert.equal(play["1gone0000001"].k, "s");
+  assert.deepEqual(dp.countdownRows({ 2026: { 10: { cid: "b" }, 9: { cid: "a" }, about: {} }, x: {} }), [[{ cid: "a" }, { cid: "b" }, undefined]]);
+});
+
 test("the next pass within a week reads nothing new and looks nothing up; a week later it checks again", async () => {
   const db = library();
   let now = T0;
