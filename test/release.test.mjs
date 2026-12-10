@@ -153,3 +153,36 @@ test("release: the library, most played first, a page at a time, carrying on whe
   await r.pass();
   assert.ok(db.get("releaseCache/cursor").end, "the end of the library is noted");
 });
+
+test("release: the songs coming up on the decks are looked up before they play, the known ones left alone", async () => {
+  const { db, song, r } = botRoom({
+    table: [{ id: "dj1", name: "dj1" }, { id: "dj2", name: "dj2" }],
+    users: { dj2: { selectedList: "p1" } },
+    queues: { dj1: { k1: { type: 1, cid: "abc", name: "Cut Copy - Hearts On Fire" }, k2: { type: 1, cid: "def", name: "Foals - My Number" }, k3: { type: 1, cid: "ghi", name: "Later - Song" } } },
+    playlists: { dj2: { p1: { list: { a: { type: 1, cid: "flg", name: "Flagged - One", flagged: { date: 5 } }, b: { type: 1, cid: "jkl", name: "Phoenix - 1901" }, c: { type: 1, cid: "mno", name: "Known - Song" } } } } },
+    releaseInfo: { t1: { y: 2008, l: "Modular", at: Date.UTC(2026, 11, 1) }, u1mno: { y: 2001, l: "L", at: Date.UTC(2026, 11, 1) } }
+  });
+  const looked = [];
+  r.state.src.all = async (want) => { looked.push(want.artist + " - " + want.title); return [{ src: "mb", y: 2009, label: "Warp" }]; };
+  await r.started(song);
+  await new Promise((res) => setTimeout(res, 20));
+  while (r.state.ahead) await new Promise((res) => setTimeout(res, 5));
+  assert.deepEqual(looked, ["Foals - My Number", "Phoenix - 1901"], "each DJ's next two, not the playing one, a flagged one or one already known");
+  assert.equal(db.get("releaseInfo/u1def").l, "Warp", "saved, ready for when it starts");
+});
+
+test("release: a correction saved while a song plays is on the stage at once, and a lookup never writes over one", async () => {
+  const { db, song, r } = botRoom({ releaseInfo: { t1: { y: 2007, l: "Modular", at: Date.UTC(2026, 11, 1) } } });
+  await r.started(song);
+  assert.deepEqual(db.get("tagUpdate/adamData/release"), { y: 2007, l: "Modular" });
+  await db.ref("releaseInfo/t1/fix").set({ l: "Modular Recordings", by: "mod1", at: 1 });
+  await new Promise((res) => setTimeout(res, 20));
+  assert.deepEqual(db.get("tagUpdate/adamData/release"), { y: 2007, l: "Modular Recordings" }, "published as soon as it's saved");
+  // a mod corrects a song before it was ever looked up: it's still looked up, under the correction
+  await db.ref("releaseInfo/t1").set({ fix: { y: 1999 } });
+  r.state.src.all = async () => { await db.ref("releaseInfo/t1/fix/l").set("Saved Meanwhile"); return [{ src: "mb", y: 2008, label: "Found" }]; };
+  await r.started(song);
+  const rec = db.get("releaseInfo/t1");
+  assert.equal(rec.l, "Found", "looked up");
+  assert.deepEqual(rec.fix, { y: 1999, l: "Saved Meanwhile" }, "both corrections kept, the one saved during the lookup too");
+});

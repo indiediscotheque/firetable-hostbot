@@ -459,7 +459,20 @@
     },
     "releaseInfo": {
       ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$track": {
+        "fix": {
+          ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true || root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true",
+          "y": { ".validate": "newData.isNumber() && newData.val() >= 1900 && newData.val() <= 2100" },
+          "alb": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
+          "l": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 120" },
+          "cat": { ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 24" },
+          "cc": { ".validate": "newData.isString() && newData.val().matches(/^[A-Z][A-Z]$/)" },
+          "by": { ".validate": "newData.isString() && newData.val().length <= 128" },
+          "at": { ".validate": "newData.isNumber()" },
+          "$other": { ".validate": false }
+        }
+      }
     },
     "releaseCache": {
       ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",

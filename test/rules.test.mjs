@@ -466,10 +466,19 @@ await expect("ALLOWED", "bot keeps release dates", db("bot").ref("discoverCache/
 await expect("DENIED", "a member reads the bot's Discover cache", eve.ref("discoverCache").once("value"));
 await expect("DENIED", "a visitor reads the play log", visitor.ref("playLog").once("value"));
 // the playing song's 🔥 count, for the site's live stage (it can't read the chat)
-// every song's original release: anyone reads it, only the bot writes it (mods correct it through !release)
+// every song's original release: anyone reads it, only the bot writes it (mods correct it: !release, or the site's song sheet)
 await expect("ALLOWED", "bot saves a song's release", db("bot").ref("releaseInfo/t1").set({ y: 2007, l: "Modular Recordings", cat: "MODCD050", alb: "In Ghost Colours", cc: "AU" }));
 await expect("ALLOWED", "a visitor reads a song's release", visitor.ref("releaseInfo/t1").once("value"));
 await expect("DENIED", "a member writes a song's release", eve.ref("releaseInfo/t1/l").set("My Label"));
+// mods and supermods correct it from the site (fix), within its fields
+await expect("ALLOWED", "a mod corrects a song's release from the site", db("mod1").ref("releaseInfo/t1/fix").set({ y: 2008, l: "Modular", cat: "MODCD050", cc: "AU", by: "mod1", at: 1 }));
+await expect("ALLOWED", "a supermod corrects a song not looked up yet", db("boss").ref("releaseInfo/t9/fix").update({ alb: "In Ghost Colours", by: "boss", at: 2 }));
+await expect("ALLOWED", "a mod clears a correction", db("mod1").ref("releaseInfo/t1/fix/cat").remove());
+await expect("DENIED", "a member corrects one", eve.ref("releaseInfo/t1/fix").set({ y: 2008 }));
+await expect("DENIED", "a mod writes the lookup's own fields", db("mod1").ref("releaseInfo/t1/l").set("Mine"));
+await expect("DENIED", "a country isn't two capital letters", db("mod1").ref("releaseInfo/t1/fix/cc").set("Australia"));
+await expect("DENIED", "a year that isn't one", db("mod1").ref("releaseInfo/t1/fix/y").set(12));
+await expect("DENIED", "a field it doesn't have", db("mod1").ref("releaseInfo/t1/fix/genre").set("Disco"));
 await expect("DENIED", "a member reads the release lookups' cache", eve.ref("releaseCache").once("value"));
 // the year-end countdown: the plan and the ranking are the bot's secret; what has played is public
 await expect("ALLOWED", "bot saves the countdown's ranking", db("bot").ref("countdownRank").set({ at: 1, year: 2026, rows: [{ s: "s1", a: "A", t: "B" }] }));
