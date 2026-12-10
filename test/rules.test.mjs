@@ -497,6 +497,37 @@ await expect("DENIED", "a member reads someone else's grab count", eve.ref("grab
 await expect("DENIED", "a member writes their own grab count", eve.ref("grabCount/eve/n").set(999));
 await expect("DENIED", "bot grab count with an extra field", db("bot").ref("grabCount/eve/who").set("bob"));
 await expect("ALLOWED", "the bot clears a grab count", db("bot").ref("grabCount/eve").set(null));
+
+// Your listening (the site's js/listen-log.js): private to each member
+const heard = (extra) => Object.assign({ k: "1abcDEF_123", a: "Cut Copy", t: "Lights & Music", w: 1765000000000, h: 212, d: 240, src: "live", dj: "bob" }, extra);
+const weekSum = { n: 3, s: 600, d: { 0: 2, 3: 1 }, h: { 9: 1, 23: 2 } };
+await expect("ALLOWED", "a member keeps a song they heard", eve.ref("listens/eve/2026-12-10/p1").set(heard()));
+await expect("ALLOWED", "a member keeps a song heard in Discover", eve.ref("listens/eve/2026-12-10/p2").set(heard({ src: "discover", dj: null })));
+await expect("ALLOWED", "a member updates how long they heard it", eve.ref("listens/eve/2026-12-10/p1/h").set(240));
+await expect("ALLOWED", "a member reads their listening", eve.ref("listens/eve/2026-12-10").once("value"));
+await expect("ALLOWED", "a member keeps their week's sums", eve.ref("listenWeeks/eve/2026-W50").set(weekSum));
+await expect("ALLOWED", "a member reads their weeks", eve.ref("listenWeeks/eve").once("value"));
+await expect("ALLOWED", "a member switches their listening off", eve.ref("listens/eve/off").set(true));
+await expect("DENIED", "listening switched off with a word", eve.ref("listens/eve/off").set("yes"));
+await expect("ALLOWED", "a member clears their listening but keeps it off", eve.ref("listens/eve").set({ off: true }));
+await expect("ALLOWED", "a member clears their listening", eve.ref("listens/eve").set(null));
+await expect("ALLOWED", "a member clears their weeks", eve.ref("listenWeeks/eve").set(null));
+await expect("DENIED", "a member reads someone else's listening", eve.ref("listens/bob").once("value"));
+await expect("DENIED", "a member reads someone else's weeks", eve.ref("listenWeeks/bob").once("value"));
+await expect("DENIED", "a member writes someone else's listening", eve.ref("listens/bob/2026-12-10/p1").set(heard()));
+await expect("DENIED", "a visitor keeps listening", anon.ref("listens/eve/2026-12-10/p3").set(heard()));
+await expect("DENIED", "listening with an extra field", eve.ref("listens/eve/2026-12-10/p4").set(heard({ junk: 1 })));
+await expect("DENIED", "listening on a day that isn't one", eve.ref("listens/eve/yesterday/p5").set(heard()));
+await expect("DENIED", "listening with a 200 KB title", eve.ref("listens/eve/2026-12-10/p6").set(heard({ t: big })));
+await expect("DENIED", "listening that isn't an upload", eve.ref("listens/eve/2026-12-10/p7").set(heard({ k: "9../x" })));
+await expect("DENIED", "listening from the future", eve.ref("listens/eve/2026-12-10/p8").set(heard({ w: Date.now() + 86400000 })));
+await expect("DENIED", "a day heard twice over", eve.ref("listens/eve/2026-12-10/p9").set(heard({ h: 100000 })));
+await expect("DENIED", "a week's sums with an eighth day", eve.ref("listenWeeks/eve/2026-W50").set(Object.assign({}, weekSum, { d: { 7: 1 } })));
+await expect("DENIED", "a week's sums with an extra field", eve.ref("listenWeeks/eve/2026-W50").set(Object.assign({}, weekSum, { x: 1 })));
+await expect("ALLOWED", "the bot publishes the week in numbers", db("bot").ref("discover/stats/2026-W50").set({ id: "2026-W50", plays: 3 }));
+await expect("ALLOWED", "a visitor reads the week in numbers", anon.ref("discover/stats/2026-W50").once("value"));
+await expect("ALLOWED", "a visitor reads which weeks have numbers", anon.ref("discover/statsIds").once("value"));
+await expect("DENIED", "a member writes the week in numbers", eve.ref("discover/stats/2026-W50").set({ plays: 9999 }));
 const stageNow = { online: 3, deck: [{ id: "dj1", n: "dj1", av: "robohash:set2" }, { id: "dj2", n: "dj2", bm: "2.5.7.12.3.30.4.40.10.1.20.18.21.8.40.9.1.33.20" }], colors: { color: "#123456", txt: "#fff" }, style: "bouletmaton",
   theme: "Italo Night", bpm: { started: 1700000000000, bpm: 120 }, tag: { cid: "abc", adamData: { track_name: "Song", artist: "Artist", playcount: 4 } },
   fires: { started: 1700000000000, count: 2 } };

@@ -323,21 +323,6 @@ var firelevel = require("./lib/fires").createFirelevel({
   writeRoomState: function(values) { return writeRoomState(values); }
 });
 
-var newMusicCheck = function(data) {
-  var daysAgo;
-  var isNew = false;
-  var playcount = 0;
-  if (data.playcount) playcount = parseInt(data.playcount);
-  if (data) {
-    var dif = Date.now() - data.postedDate;
-    daysAgo = Math.floor(dif / 1000 / 60 / 60 / 24);
-    if (daysAgo <= 30 && !playcount) {
-      isNew = true;
-    }
-  }
-  return isNew;
-};
-
 var updateThings = function() {
   // One write, so clients never see the new deck with the old spotlight
   writeRoomState({
@@ -662,7 +647,7 @@ var startSong = function(noPrevPlay) {
       newEntry = JSON.parse(JSON.stringify(newEntry)); // Firebase refuses undefined fields
       recentPlays.add(newEntry).then(function(key) { if (key) playGenre("songHistory/" + key, newEntry); });
       logPlay(song, songRanOut, songFires);
-      var isNew = newMusicCheck(newEntry);
+      var isNew = require("./lib/play-log").isFresh(newEntry, Date.now());
       if (isNew) freshPlays.add(newEntry); // NEW MUSIC
       cardRoom.ended(newEntry, songFires, isNew); // a hot-streak or first-play card (lib/card-moments.js)
     }
@@ -1303,6 +1288,7 @@ var discoverPlayed = function() {
     discoverWeekTimer = null;
     discoverDo("weekly chart", function(d) { return d.refreshPeriod("week"); });
     discoverDo("theme nights", function(d) { return d.refreshThemes(36); });
+    discoverDo("the week in numbers", function(d) { return d.refreshStats(); });
   }, 60 * 1000);
 };
 // The rest once a day (and a few minutes after a start). A job only counts
@@ -1331,6 +1317,7 @@ var discoverTick = function() {
   discoverJob("tag fixes and retired data", function(d) { return d.sweepFixes().then(function() { return d.retire(); }); });
   discoverJob("theme nights", function(d) { return d.refreshThemes(24 * 400); });
   discoverJob("fires", function(d) { return d.refreshFires(); });
+  discoverJob("the week in numbers", function(d) { return d.finishStats().then(function() { return d.refreshStats(); }); });
 };
 setInterval(discoverTick, 30 * 60 * 1000);
 setTimeout(discoverTick, 2 * 60 * 1000);
