@@ -18,6 +18,8 @@ var fs = require("fs");
 var path = require("path");
 var fb = require("./firebase");
 var tags = require("../../lib/tags");
+var store = require("./store");
+var modFixes = require("./mod-fixes");
 
 async function publish(db, env, opts, log) {
   var minConf = opts.minConfidence == null ? 0.9 : Number(opts.minConfidence);
@@ -175,6 +177,7 @@ async function publish(db, env, opts, log) {
   }
 
   var preview = [];
+  var retagged = []; // the uploads this would retag, for the guard (a mod's fix is final)
   var tagBackup = {}; // upload -> its tags before and after, to undo with undo-tags
   var ph = require("./placeholders").load(opts.dir);
   // placeholder uploads named now that have no room tags (an earlier publish
@@ -225,11 +228,24 @@ async function publish(db, env, opts, log) {
       if (!fits(sh.a) || !fits(sh.t)) { counts.tooLong = (counts.tooLong || 0) + 1; continue; }
       updates[up + "artist"] = sh.a;
       updates[up + "title"] = sh.t;
+      retagged.push({ key: u.type + "" + u.cid, artist: u.artist, title: u.title || "", track: tid });
       tagBackup[u.type + "" + u.cid] = { a: u.artist, t: u.title || "", na: sh.a, nt: sh.t };
       var kind = placeholder ? "placeholdersNamed" : accentOnly ? "accents" : tidied && !opts.retag ? "tidiedUploads" : "retags";
       counts[kind] = (counts[kind] || 0) + 1;
       preview.push({ upload: u.type + u.cid, from: current, to: wanted, why: placeholder ? "placeholder, named from its logs" : accentOnly ? "accents" : tidied ? "tidy " + level : "best spelling" });
     }
+  }
+
+  // A mod's fix is final (mod-fixes.js): an upload whose tags changed since
+  // the history read them, or that was fixed while this ran, keeps them, and
+  // its track keeps its name
+  if (opts.write && (retagged.length || store.getState(db, "fb:readAt"))) {
+    var kept = await modFixes.changedSince(c, retagged, store.getState(db, "fb:readAt"));
+    kept.uploads.forEach(function(k) { delete updates["globalTracks/" + k + "/artist"]; delete updates["globalTracks/" + k + "/title"]; delete tagBackup[k]; });
+    kept.tracks.forEach(function(id) { delete updates["globalSongs/" + id + "/artist"]; delete updates["globalSongs/" + id + "/title"]; });
+    preview = preview.filter(function(pr) { return !kept.uploads.has(pr.upload); });
+    counts.keptChanged = kept.uploads.size;
+    if (kept.uploads.size || kept.fixedDuringRun) log("  " + kept.uploads.size + " uploads changed since the history was read keep their tags (" + kept.fixedDuringRun + " fixed while this ran)");
   }
 
   // ADAM's YouTube ids that lost a hyphen (10 letters, not 11) aren't uploads

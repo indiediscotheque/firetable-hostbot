@@ -512,11 +512,12 @@ test("Discover names songs the room's way: a fix replaces the tags rows were bui
   assert.equal(n, 2);
   assert.deepEqual(week(), ["b:Band B - Bee", "a:Fixed - Song A"]);
   assert.ok(fresh().includes("fresh:Gavin Sultan - Lost In A River"));
-  assert.deepEqual(db.writes.slice(before).sort(), ["discover/charts/week/2026-W45/rows/0/a", "discover/charts/week/2026-W45/rows/0/t", "discover/new/tracks/" + db.get("discover/new").tracks.findIndex((t) => t.cid === "fresh") + "/t"].sort(),
+  assert.deepEqual(db.writes.slice(before).filter((p) => !p.startsWith("discover/fixes/")).sort(), ["discover/charts/week/2026-W45/rows/0/a", "discover/charts/week/2026-W45/rows/0/t", "discover/new/tracks/" + db.get("discover/new").tracks.findIndex((t) => t.cid === "fresh") + "/t"].sort(),
     "each changed field, nothing else");
+  assert.deepEqual(db.get("discover/fixes/1b"), { a: "Band B", t: "Bee", at: db.get("discover/fixes/1b").at }, "and the fix is noted for every page built before it (lib/tag-fixes.js)");
   // rebuilt from the play log (still "Artist B"), the chart keeps the fix and isn't sent again
   await d.refreshPeriod("week");
   assert.deepEqual(week(), ["b:Band B - Bee", "a:Fixed - Song A"]);
-  assert.equal(db.writes.length, before + 3, "nothing changed: nothing sent");
+  assert.equal(db.writes.filter((p) => !p.startsWith("discover/fixes/")).length - db.writes.slice(0, before).filter((p) => !p.startsWith("discover/fixes/")).length, 3, "nothing changed: nothing sent");
   assert.equal(await d.retag({ "1zzz": { artist: "X", title: "Y" } }), 0, "a fix to a song Discover doesn't show changes nothing");
 });
