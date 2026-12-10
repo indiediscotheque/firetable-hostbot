@@ -22,7 +22,7 @@ Needs Node.js 22 or newer (`node -v`); on an older one the bot stops at startup 
 | `AUTODJ` | autopilot DJ, on unless set to `false` |
 | `CARD_DROPS` | automatic cards (surprise, hot-streak, milestone and anniversary cards), lost cards turning up and the Card of the Week, on unless set to `false` (see [trading cards](#trading-cards)) |
 | `TRACKBROKEN_MESSAGES` | `true` to tell a DJ in chat when their song is broken or blocked (off by default) |
-| `LASTFM_APIKEY` / `LASTFM_SECRET` / `LASTFM_SESSIONKEY` / `LASTFM_USERNAME` | optional: scrobble plays to last.fm (`LASTFM_SECRET` is the API key's "Shared secret" at last.fm/api/accounts) |
+| `LASTFM_APIKEY` / `LASTFM_SECRET` / `LASTFM_SESSIONKEY` / `LASTFM_USERNAME` | optional: scrobble plays to last.fm (`LASTFM_SECRET` is the API key's "Shared secret" at last.fm/api/accounts; `tools/lastfm-auth.js` prints `LASTFM_SESSIONKEY`, see [last.fm](#lastfm)) |
 | `SITE_URL` | the firetable-user site's address; the bot follows its seasons from there (see [seasons](#seasons)) |
 | `TZ` | time zone for the seasonal months, e.g. `America/Chicago` (default: the server's, usually UTC) |
 | `AVATARSET` / `LIGHTS_MONTHS` | optional: force the cards' avatar style (`set1`, `set2`, `set4`, `dicebear:notionists`, `dicebear:pixel-art` or `bouletmaton`) / lights months (e.g. `11,12`) instead of following the site; leave unset |
@@ -474,6 +474,12 @@ All of it needs the latest `firebase-rules.json` published (`cardDrops`, `cardTr
 
 ## last.fm
 With the `LASTFM_*` settings, each song is sent to last.fm as "now playing" and scrobbled when it ends, or when it's skipped after playing long enough by last.fm's rule (longer than 30 seconds, and played for half its length or 4 minutes).
+
+**Setting it up, or a new API key.** The key can belong to any Last.fm account (make it at last.fm/api/account/create; the callback URL doesn't matter, `https://www.indiediscotheque.com/` will do). Since December 2026 every read (the play history's scrobbles, tags and listener counts, `!plays`, Eve's charts) needs that account to have **Pro**; scrobbling doesn't. `LASTFM_USERNAME` is the room's account, the one scrobbled to and read from, whoever owns the key. A session key belongs to one API key, so a new key needs a new one:
+```bash
+node tools/lastfm-auth.js <api key> <shared secret>
+```
+It opens Last.fm's "allow access" page (or prints the link): sign in as the room's account, allow it, and it prints `LASTFM_SESSIONKEY` (and the key and secret) for `.env`. Then restart the bot. With the key and secret already in `.env`, `node tools/lastfm-auth.js` alone does the same. The play history's `LASTFM_APIKEY` secret on GitHub changes with it.
 
 ## timing
 Song start times (`songToPlay/started`, and the "when" of each play) use the database's clock (`.info/serverTimeOffset`), the same clock firetable-user uses. Every listener's position, the progress bar and the DJ's bop line up even if this server's clock drifts.
