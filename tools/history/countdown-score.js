@@ -23,8 +23,10 @@
 //     songs here (0 to 1), moves the score up or down by up to WORLD (20%).
 //     It never decides which songs are in: the room's own plays do.
 // A song needs MIN_DJS DJs, or MIN_YEARS years of plays, to be in the running.
-// Holiday songs are left out (they only get played in December), and an artist
-// has at most PER_ARTIST songs in the list.
+// Holiday songs are left out (they only get played in December), an artist
+// has at most PER_ARTIST songs in the list, and an artist's songs are at least
+// ARTIST_GAP places apart (never 3, 2 and 1 by one artist): when two land
+// closer, the lower one moves down just far enough, and the rest keep their order.
 "use strict";
 
 var W = { dj: 10, devotion: 3, devotionCap: 9, year: 3, plays: 2.5, thisYear: 5 };
@@ -35,6 +37,7 @@ var WORLD = 0.2;
 var MIN_DJS = 4;
 var MIN_YEARS = 4;
 var PER_ARTIST = 3;
+var ARTIST_GAP = 5;
 var HOLIDAY = /\b(christmas|xmas|x-mas|santa|jingle|holiday|noel|navidad|sleigh|mistletoe|snowman|rudolph)\b/i;
 
 /** The year of a time in a time zone, quickly (each year's start worked out once). */
@@ -64,6 +67,26 @@ function yearOf(tz) {
 function artistKey(a) {
   return String(a || "").split(/\s*(?:,|&|\bfeat\.?|\bft\.?|\bx\b|\band\b|\bvs\.?|\bwith\b)\s*/i)[0]
     .normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/^the\s+/, "").replace(/[^a-z0-9]+/g, "");
+}
+
+/**
+ * Keep songs by the same artist at least `gap` places apart, the list's order
+ * otherwise as it was: a song too close to one by its artist waits (marked
+ * `spaced`) until it can go in. Best first in, best first out.
+ * @param {Array<Object>} list
+ * @param {number} gap
+ * @param {function(Object): string} keyOf - the song's lead artist
+ */
+function spaceArtists(list, gap, keyOf) {
+  var pending = list.slice(), out = [];
+  while (pending.length) {
+    var recent = out.slice(-(gap - 1)).map(keyOf);
+    var i = pending.findIndex(function(x) { return recent.indexOf(keyOf(x)) === -1; });
+    if (i === -1) i = 0; // nothing else left to put between them
+    if (i > 0) pending[0].spaced = true;
+    out.push(pending.splice(i, 1)[0]);
+  }
+  return out;
 }
 
 /** "1.8 million", "240,000", "9,500" */
@@ -155,8 +178,8 @@ function candidates(scores, infoOf, max, min) {
  * @param {Array<Object>} list - candidates()
  * @param {function(Object): ?number} listenersOf - Last.fm listeners, or null when unknown
  * @param {number} size - how many to keep
- * @param {{perArtist?: number, capped?: Array<Object>}} [o] - songs an artist may have (PER_ARTIST), and a list
- *   that gets the songs the cap left out (for countdown.csv)
+ * @param {{perArtist?: number, gap?: number, capped?: Array<Object>}} [o] - songs an artist may have (PER_ARTIST),
+ *   how far apart they must be (ARTIST_GAP), and a list that gets the songs the cap left out (for countdown.csv)
  */
 function rank(list, listenersOf, size, o) {
   var cap = (o && o.perArtist) || PER_ARTIST;
@@ -186,10 +209,11 @@ function rank(list, listenersOf, size, o) {
     c.why = whyOf(c);
     out.push(c);
   });
-  return out;
+  var gap = (o && o.gap) || ARTIST_GAP;
+  return gap > 1 ? spaceArtists(out, gap, function(c) { return artistKey(c.a); }) : out;
 }
 
 module.exports = {
-  W: W, FADE_YEARS: FADE_YEARS, PER_DJ_YEAR: PER_DJ_YEAR, ANON_YEAR: ANON_YEAR, WORLD: WORLD, MIN_DJS: MIN_DJS, MIN_YEARS: MIN_YEARS, PER_ARTIST: PER_ARTIST,
+  W: W, FADE_YEARS: FADE_YEARS, PER_DJ_YEAR: PER_DJ_YEAR, ANON_YEAR: ANON_YEAR, WORLD: WORLD, MIN_DJS: MIN_DJS, MIN_YEARS: MIN_YEARS, PER_ARTIST: PER_ARTIST, ARTIST_GAP: ARTIST_GAP, spaceArtists: spaceArtists,
   yearOf: yearOf, artistKey: artistKey, whyOf: whyOf, roomScores: roomScores, scoreOne: scoreOne, eligible: eligible, candidates: candidates, rank: rank, bigNumber: bigNumber
 };

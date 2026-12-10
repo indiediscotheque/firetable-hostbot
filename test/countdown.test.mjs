@@ -49,6 +49,15 @@ test("countdown clock: midnight in the room's zone, a start rounded up, cuts sha
   assert.equal(settings({ TZ: "Europe/Berlin", COUNTDOWN_SIZE: "40" }).size, 40);
 });
 
+test("countdown plan: an artist's songs stay 5 places apart, also when a song drops out", () => {
+  const items = ["A", "B", "A", "C", "D", "E", "F", "A", "G", "H", "I"].map((a, i) => ({ s: "s" + i, a: a === "A" ? (i ? "The Band feat. Y" : "The Band") : a }));
+  const out = plan.spaceArtists(items).map((x) => x.s);
+  const pos = (id) => out.indexOf(id);
+  assert.equal(pos("s0"), 0);
+  assert.ok(pos("s2") - pos("s0") >= 5 && pos("s7") - pos("s2") >= 5, out.join(" "));
+  assert.equal(plan.artistOf({ a: "The Band feat. Y" }), plan.artistOf({ a: "the band" }));
+});
+
 test("countdown words: movement, the top 10, number one", () => {
   const p = { name: "The Indie Discotheque 100", year: 2026, size: 100, first: false, tz: TZ, midnight: MIDNIGHT, list: [{ y0: 2012 }] };
   assert.equal(words.song(p, { rank: 37, a: "Cut Copy", t: "Hearts On Fire", move: 4, last: 41, why: "Played by 23 DJs over 9 years" }),

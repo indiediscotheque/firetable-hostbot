@@ -113,7 +113,7 @@ function rowOf(c) {
 /**
  * Work out the ranking; with `write`, save it for the bot.
  * @param {*} db - the history (store.open)
- * @param {Object} env - LASTFM_APIKEY, TZ, COUNTDOWN_PER_ARTIST, and the bot's login to write with
+ * @param {Object} env - LASTFM_APIKEY, TZ, COUNTDOWN_PER_ARTIST, COUNTDOWN_ARTIST_GAP, and the bot's login to write with
  * @param {{dir?: string, write?: boolean, client?: Object, now?: number, min?: {djs: number, years: number}}} opts
  * @param {function(string): void} log
  */
@@ -127,14 +127,17 @@ async function publishRank(db, env, opts, log) {
   var listeners = await fetchListeners(db, env.LASTFM_APIKEY, list, log);
   // an artist's songs in the list: COUNTDOWN_PER_ARTIST, else 3
   var perArtist = Math.max(1, Math.min(10, Number(env.COUNTDOWN_PER_ARTIST) || score.PER_ARTIST));
+  // and how many places apart they must be: COUNTDOWN_ARTIST_GAP, else 5
+  var gap = Math.max(1, Math.min(20, Number(env.COUNTDOWN_ARTIST_GAP) || score.ARTIST_GAP));
   var capped = [];
-  var ranked = score.rank(list, listeners, SIZE, { perArtist: perArtist, capped: capped });
+  var ranked = score.rank(list, listeners, SIZE, { perArtist: perArtist, gap: gap, capped: capped });
   if (opts.dir) {
     // the list, then the songs the artist cap left out (rank "capped"), best first
     var line = function(c, place) {
-      return [place, c.a, c.t, c.score.toFixed(1), c.room.toFixed(1), c.world.toFixed(2), c.djs, c.years, c.y0, c.y1, c.plays, c.yd, c.lfm || "", c.why];
+      return [place, c.a, c.t, c.score.toFixed(1), c.room.toFixed(1), c.world.toFixed(2), c.djs, c.years, c.y0, c.y1, c.plays, c.yd, c.lfm || "", c.why,
+        c.spaced ? "moved down to keep " + gap + " places from another song by the artist" : ""];
     };
-    csv.writeCsv(path.join(opts.dir, "countdown.csv"), ["rank", "artist", "title", "score", "room", "world", "djs", "years", "first_year", "last_year", "plays", "djs_this_year", "lastfm_listeners", "why"],
+    csv.writeCsv(path.join(opts.dir, "countdown.csv"), ["rank", "artist", "title", "score", "room", "world", "djs", "years", "first_year", "last_year", "plays", "djs_this_year", "lastfm_listeners", "why", "note"],
       ranked.map(function(c, i) { return line(c, i + 1); }).concat(capped.filter(function(c) { return ranked.length && c.score >= ranked[ranked.length - 1].score; }).map(function(c) {
         return line(c, "capped (" + perArtist + " an artist)");
       })));

@@ -1584,6 +1584,15 @@ test("countdown ranking: many DJs beat one DJ's devotion, votes fade, Last.fm on
   const capped = [];
   assert.deepEqual(score.rank(many, () => null, 10, { perArtist: 2, capped }).map((r) => r.s), ["m1", "m2"], "the cap is a setting");
   assert.deepEqual(capped.map((r) => r.s), ["m3", "m4"], "and what it left out is kept, for countdown.csv");
+  // an artist's songs at least 5 places apart: never 3, 2 and 1 by one artist
+  const top = [{ s: "a1", a: "Cut Copy", t: "1", room: 100 }, { s: "a2", a: "Cut Copy", t: "2", room: 99 }, { s: "a3", a: "Cut Copy feat. X", t: "3", room: 98 },
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ s: "o" + i, a: "Other " + i, t: String(i), room: 90 - i }))].map((x) => ({ ...x, djs: 5, y0: 2015 }));
+  const spaced = score.rank(top, () => null, 11);
+  const at = (id) => spaced.findIndex((r) => r.s === id);
+  assert.deepEqual([at("a1"), at("a2"), at("a3")], [0, 5, 10], "the best stays on top; the others move down just far enough");
+  assert.ok(spaced[at("a2")].spaced && !spaced[at("a1")].spaced);
+  assert.deepEqual(spaced.filter((r) => /^o/.test(r.s)).map((r) => r.s), ["o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8"], "everything else keeps its order");
+  assert.deepEqual(score.rank(top, () => null, 3, { gap: 1 }).map((r) => r.s), ["a1", "a2", "a3"], "a gap of 1 turns it off");
   // the year of a play is the room's own (Chicago): just before midnight on Dec 31 is still the old year
   const yearOf = score.yearOf("America/Chicago");
   assert.equal(yearOf(Date.UTC(2027, 0, 1, 3)), 2026);
