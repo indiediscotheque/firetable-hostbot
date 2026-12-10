@@ -525,7 +525,7 @@ function pruneGone(db, source, node) {
 }
 
 async function fetchFirebase(db, env, opts, log) {
-  var c = fb.client(env);
+  var c = fb.client(env), readAt = Date.now(); // when the room's tags were read: publish keeps what changed since (mod-fixes.js)
   var counts = {};
   var only = opts.only ? opts.only.split(",") : null;
   var want = function(p) { return !only || only.indexOf(p) !== -1; };
@@ -596,7 +596,7 @@ async function fetchFirebase(db, env, opts, log) {
   } catch (e) {
     log("  tagReview: skipped (" + e.message + ")");
   }
-  var runAt = Date.now();
+  var runAt = Date.now(); if (want("globalTracks") && want("tagLog")) store.setState(db, "fb:readAt", readAt);
   for (var lp of ["playlists", "queues"]) {
     if (!want(lp)) continue;
     var listKey = "fb:lists:" + lp;

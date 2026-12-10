@@ -322,6 +322,105 @@ test("a mod's fix sets an artist's capitals everywhere, never their accents (tho
   }
 });
 
+test("a mod's fix is final: since November 2026 it names the track and the artist letter for letter, over the most played spelling, YouTube Music's accents and the tags it replaced", () => {
+  const dir = mkdtempSync(join(tmpdir(), "history-"));
+  const run = (...args) => execFileSync(process.execPath, ["--no-warnings", "tools/history/cli.js", "--dir", dir, ...args], { cwd: ROOT, encoding: "utf8" });
+  const fixedAt = Date.UTC(2026, 11, 3);
+  try {
+    // "Drems" was played 600 times before a mod fixed it; the artist was respelled on one song and
+    // the fix spread to the others; an older fix (2024) keeps the old rule (capitals, never accents)
+    const playLog = {};
+    for (let i = 0; i < 600; i++) playLog["-p" + i] = { k: "1dreams00001", a: "Fleetwood Mac", t: "Drems", dj: "Chris", w: 1700000000000 + i * 60000 };
+    writeFileSync(join(dir, "fb.json"), JSON.stringify({
+      globalTracks: {
+        "1dreams00001": { artist: "Fleetwood Mac", title: "Dreams", type: 1, first_play_date: 1700000000000 },
+        "1overpow0001": { artist: "Roisin Murphy", title: "Overpowered", type: 1, first_play_date: 1600000000000 },
+        "1ramalam0001": { artist: "Roisin Murphy", title: "Ramalama (Bang Bang)", type: 1, first_play_date: 1600000000000 },
+        "1innerbl0001": { artist: "Rufus Du Sol", title: "Innerbloom", type: 1, first_play_date: 1600000000000 },
+        "1totale00001": { artist: "Sebastian", title: "Total", type: 1, first_play_date: 1600000000000 }
+      },
+      playLog,
+      tagLog: {
+        "-f1": { k: "1dreams00001", a: "Fleetwood Mac", t: "Dreams", fa: "Fleetwood Mac", ft: "Drems", by: "boss", at: fixedAt },
+        // written without accents on purpose, against YouTube Music's "Róisín Murphy"
+        "-f2": { k: "1overpow0001", a: "Roisin Murphy", t: "Overpowered", fa: "Róisín Murphy", ft: "Overpowered", by: "boss", at: fixedAt },
+        "-f3": { k: "1innerbl0001", a: "RÜFÜS DU SOL", t: "Innerbloom", fa: "Rufus Du Sol", ft: "Innerbloom", by: "boss", at: fixedAt },
+        "-f4": { k: "1totale00001", a: "SebastiAn", t: "Total", by: "boss", at: 1715000000000 }
+      }
+    }));
+    run("import-firebase", join(dir, "fb.json"));
+    const store = require("../tools/history/store.js");
+    const db = store.open(dir);
+    db.prepare("INSERT INTO lookups (kind, query, result, fetched_at) VALUES ('ytm', 'roisinmurphy', ?, 1)").run(JSON.stringify({ names: ["Róisín Murphy", "Róisín Murphy", "Róisín Murphy"] }));
+    db.close();
+    run("reconcile");
+    assert.match(run("lookup", "Fleetwood Mac - Dreams"), /track \S+: Fleetwood Mac - Dreams\n/, "the fix beats 600 plays of the old spelling");
+    assert.match(run("lookup", "Roisin Murphy - Overpowered"), /track \S+: Roisin Murphy - Overpowered\n/, "letter for letter: no accents put back over a mod's fix");
+    assert.match(run("lookup", "Roisin Murphy - Ramalama (Bang Bang)"), /track \S+: Roisin Murphy - Ramalama \(Bang Bang\)\n/, "and the artist is written that way on their other songs");
+    assert.match(run("lookup", "Rufus Du Sol - Innerbloom"), /track \S+: RÜFÜS DU SOL - Innerbloom\n/, "the tags a fix replaced are never taken for a fix");
+    assert.match(run("lookup", "Sebastian - Total"), /track \S+: SebastiAn - Total\n/, "an older fix keeps the old rule (its capitals stand)");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a mod's fix is final when publishing: an upload retagged since the history read it, or fixed while the run went, keeps its tags and its track's name", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "history-"));
+  const run = (...args) => execFileSync(process.execPath, ["--no-warnings", "tools/history/cli.js", "--dir", dir, ...args], { cwd: ROOT, encoding: "utf8" });
+  const fb = require("../tools/history/firebase.js");
+  const realClient = fb.client;
+  try {
+    const fixture = JSON.parse(readFileSync(FIX + "firebase-tidy.json", "utf8"));
+    writeFileSync(join(dir, "fb.json"), JSON.stringify(fixture));
+    run("import-firebase", join(dir, "fb.json"));
+    run("reconcile");
+    const store = require("../tools/history/store.js");
+    const readAt = Date.now() - 60000;
+    let db = store.open(dir);
+    store.setState(db, "fb:readAt", readAt);
+    db.close();
+    // since the history read the room: a mod's spread respelled one upload, and another was fixed (tagLog)
+    const root = { globalTracks: JSON.parse(JSON.stringify(fixture.globalTracks)), tagLog: {} };
+    root.globalTracks["1eeeeeeeeee"].artist = "TAME IMPALA";
+    root.globalTracks["1ggggggggggg"].title = "Get Lucky (a mod's fix)";
+    root.globalTracks["1ggggggggggg"].song = "tFIXEDSONG";
+    root.tagLog["-late"] = { k: "1ggggggggggg", a: root.globalTracks["1ggggggggggg"].artist, t: "Get Lucky (a mod's fix)", at: readAt + 1000 };
+    const at = (p) => p.split("/").filter(Boolean).reduce((o, k) => (o == null ? undefined : o[k]), root);
+    const put = (p, v) => {
+      const ks = p.split("/").filter(Boolean);
+      let o = root;
+      ks.slice(0, -1).forEach((k) => { o = o[k] = o[k] && typeof o[k] === "object" ? o[k] : {}; });
+      if (v === null) delete o[ks[ks.length - 1]];
+      else o[ks[ks.length - 1]] = JSON.parse(JSON.stringify(v, (k, x) => (x && x[".sv"] ? Date.now() : x)));
+    };
+    const asked = [];
+    fb.client = () => ({
+      get: async (p, q) => {
+        asked.push(p + (q && q.startAt ? "?startAt" : ""));
+        if (p === "tagLog" && q && q.startAt) return Object.fromEntries(Object.entries(root.tagLog).filter(([, v]) => v.at >= Number(q.startAt)));
+        return JSON.parse(JSON.stringify(at(p) ?? null));
+      },
+      getPaged: async (p, size, onPage) => onPage(JSON.parse(JSON.stringify(at(p) || {}))),
+      update: async (u) => { Object.entries(u).forEach(([p, v]) => put(p, v)); },
+      uid: async () => "bot"
+    });
+    const { publish } = require("../tools/history/publish.js");
+    db = store.open(dir);
+    const said = [];
+    const r = await publish(db, {}, { dir, write: true, tidy: "junk", restoreAccents: true }, (m) => said.push(m));
+    db.close();
+    assert.equal(root.globalTracks["1eeeeeeeeee"].artist, "TAME IMPALA", "retagged since the history read it: kept, not tidied back");
+    assert.equal(root.globalTracks["1ggggggggggg"].title, "Get Lucky (a mod's fix)", "fixed while the run went: kept");
+    assert.equal(root.globalSongs && root.globalSongs.tFIXEDSONG, undefined, "and its track's name isn't written over");
+    assert.ok(asked.includes("tagLog?startAt"), "the run's new fixes: one query");
+    assert.ok(said.some((m) => /changed since the history was read keep their tags \(1 fixed while this ran\)/.test(m)), said.join("\n"));
+    assert.ok(r.keptChanged >= 1);
+  } finally {
+    fb.client = realClient;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("one artist, one name: YouTube Music's spelling when well attested; it never takes accents off on one upload's word", () => {
   const dir = mkdtempSync(join(tmpdir(), "history-"));
   const run = (...args) => execFileSync(process.execPath, ["--no-warnings", "tools/history/cli.js", "--dir", dir, ...args], { cwd: ROOT, encoding: "utf8", env: { PATH: process.env.PATH } });

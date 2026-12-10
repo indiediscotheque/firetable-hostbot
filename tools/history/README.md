@@ -25,6 +25,11 @@ Each run starts from the last run's data, so a refresh takes minutes. It also re
 
 Tick **force** to send it anyway. A preview never writes anything.
 
+**A mod's fix is final** (`mod-fixes.js`). Once a song's or an artist's tags are corrected (the site's tag editor, `!fixtags`, and the copies and artist respellings a fix spreads to), the history never names them the old way again:
+- a track with a fix is named by its latest fix, letter for letter, however many plays the old spelling had, whatever YouTube Music writes, and never tidied; an artist's name on all their songs is their latest fix's spelling. Fixes made before November 2026 keep the old rule (capitals and punctuation stick, accents follow YouTube Music), since many of those took accents out for the old Last.fm bug
+- the tags a fix replaced (a `tagLog` entry's `fa`/`ft`) are never taken for a fix
+- a publish never puts old tags back: an upload whose tags changed since the run read the room's database, or one fixed while the run went (one query of `tagLog` since then), keeps its tags, and its track keeps its name
+
 **Undo.** Every publish first saves the old tags of each upload it changes (`historyArchive/tagBackups` in the room's database). To undo the last publish, run the Action with **undo** ticked (or `publish --off` then `undo-tags --write`): the bot goes back on its old counts and the upload tags come back, except on uploads someone has retagged since. `undo-tags --run <id>` undoes an earlier one.
 
 ## first run (on a computer or the bot server)

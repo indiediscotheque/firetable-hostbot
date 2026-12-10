@@ -65,14 +65,10 @@ KeyUnion.prototype.union = function(a, b) {
 
 // --------------------------------------------------------------- helpers
 
-var NON_ASCII_LETTER = /[^\x00-\x7F]/;
-function nonAsciiCount(s) { return (String(s).match(/[^\x00-\x7F]/g) || []).length; }
-// What a name looks like after the old bug: non-English letters dropped or "?"
-function skeleton(s) { return tags.squash(String(s).replace(/[^\x00-\x7F]|\?/g, "")); }
-function usableSkeleton(raw, sk) {
-  var letters = tags.squash(raw).length;
-  return sk.length >= 3 && sk.length >= letters * 0.6;
-}
+// accents, and names after the old Last.fm bug: ./accents.js
+var modFixes = require("./mod-fixes"); // a mod's fix is final
+var A = require("./accents"), NON_ASCII_LETTER = A.NON_ASCII_LETTER, nonAsciiCount = A.nonAsciiCount, skeleton = A.skeleton, usableSkeleton = A.usableSkeleton,
+  withAccentsOf = A.withAccentsOf, accentBook = A.accentBook, WORD_SPLIT = A.WORD_SPLIT, wordsOf = A.wordsOf, matchCase = A.matchCase;
 
 // Times with no zone (ADAM) -> UTC, in a named zone or a fixed offset (hours)
 function zoneOffsetMs(ms, zone) {
@@ -281,7 +277,7 @@ function reconcile(db, opts) {
     sp.seen += vote;
     sp.weight += r.weight * vote;
     if (r.weight * vote > sp.maxWeight) sp.maxWeight = r.weight * vote;
-    sp.sources.add(r.source);
+    sp.sources.add(modFixes.noteFix(sp, r)); // a fix's time; the tags a fix replaced aren't a fix
     if (r.at && r.at > sp.last) sp.last = r.at;
     if (r.role === "play") { sp.plays++; if (isLastfm(r.source)) sp.scrobbles++; }
     var s = sourceIdx.get(r.source);
@@ -750,17 +746,12 @@ function reconcile(db, opts) {
   // listed for check-artists to look up.
   var keysOfArtist = new Map(); // canonical key -> every key joined to it
   artistMap.forEach(function(to, from) { if (!keysOfArtist.has(to)) keysOfArtist.set(to, []); keysOfArtist.get(to).push(from); });
-  // a mod's spelling of an artist ("SebastiAn"): it sets capitals and
-  // punctuation, never accents (many fixes took them out for the old Last.fm
-  // bug); those follow YouTube Music
-  var personSpelling = new Map();
-  spellings.forEach(function(sp) {
-    if (!sp.sources.has("fb:tagLog")) return;
-    sp.parsed.artists.forEach(function(a) {
-      var k = tags.artistKeyOf(a);
-      personSpelling.set(artistMap.get(k) || k, a);
-    });
-  });
+  // a mod's spelling of an artist ("SebastiAn"), their latest: since
+  // FINAL_FROM it's the artist's name, letter for letter; an older one sets
+  // capitals and punctuation, never accents (many fixes took them out for the
+  // old Last.fm bug), which follow YouTube Music (mod-fixes.js)
+  var canonArtist = function(k) { return artistMap.get(k) || k; };
+  var personSpelling = modFixes.artistFixes(spellings, canonArtist, tags.artistKeyOf);
   var artistAccents = []; // artist_accents.csv
   var ytmWanted = [];     // to look up on YouTube Music
   // One name per artist, shown on every track of theirs. YouTube Music is
@@ -786,8 +777,8 @@ function reconcile(db, opts) {
       if (w && nonAsciiCount(w) > nonAsciiCount(name)) { name = w; by = "YouTube Music"; }
     }
     var mine = personSpelling.get(c);
-    var withMine = mine ? withAccentsOf(mine, name) : null;
-    if (withMine && withMine !== name) { name = withMine; by = (by ? by + " and " : "") + "a mod's spelling"; }
+    var withMine = mine ? (mine.final ? mine.name : withAccentsOf(mine.name, name)) : null;
+    if (withMine && withMine !== name) { name = withMine; by = mine.final ? "a mod's fix" : (by ? by + " and " : "") + "a mod's spelling"; }
     var accentsChanged = nonAsciiCount(name) !== nonAsciiCount(cur.name) || tags.fold(name) !== tags.fold(cur.name);
     var outcome = null;
     // a mod's spelling can change the name with no YouTube Music reference at all (ref is null)
@@ -851,7 +842,7 @@ function reconcile(db, opts) {
       var k = tags.artistKeyOf(name);
       var best = bestArtistName.get(artistMap.get(k) || k);
       if (!best) return;
-      var target = /YouTube Music/.test(best.by) ? best.name : withAccentsOf(best.name, name) || best.name;
+      var target = /YouTube Music|a mod's fix/.test(best.by) ? best.name : withAccentsOf(best.name, name) || best.name;
       if (whole) {
         // the whole artist field ("TameImpalaVEVO" -> "Tame Impala")
         if (target !== text) { why.push(text + "→" + target + " (" + best.by + ")"); text = target; }
@@ -885,7 +876,8 @@ function reconcile(db, opts) {
         (sp.maxWeight >= 6 ? 6 : sp.maxWeight >= 4 ? 3 : 0) + (sp.last > Date.now() - 3 * 365 * 86400000 ? 0.5 : 0);
       if (score > bestScore) { bestScore = score; best = si; }
     });
-    var chosen = spellings[best];
+    var fixedSi = modFixes.latestFinal(members, spellings); // a mod's fix names the track
+    var chosen = spellings[fixedSi === -1 ? best : fixedSi];
     var artist = chosen.artist;
     var title = chosen.title;
     // joined over a leading "The": the artist name the logs use more wins
@@ -942,6 +934,7 @@ function reconcile(db, opts) {
     // tidying can leave a different spelling ("TameImpalaVEVO" -> "TameImpala"):
     // the artist's one name again
     var unifyArtist = function(cur) { return restoreNames(cur, []); };
+    if (fixedSi !== -1) { title = chosen.title; artist = modFixes.fixedArtist(chosen, personSpelling, canonArtist, tags.artistKeyOf); } // as the mod wrote it
     if (artist !== chosen.artist || title !== chosen.title) accentFixes.push({ from: chosen.artist + " - " + chosen.title, to: artist + " - " + title, why: restoredFrom.join("; ") });
 
     var nonWeak = members.filter(function(si) { return !spellings[si].weak; });
@@ -1226,70 +1219,6 @@ function trusted(sp) {
   for (var s of sp.sources) if (TRUSTED_SOURCES.has(s)) return true;
   return false;
 }
-// `name` with the accents `ref` has, letter by letter, in name's own capitals
-// ("Etienne De Crecy" + "Etienne de Crécy" -> "Etienne De Crécy"); null when
-// the letters aren't the same
-function withAccentsOf(name, ref) {
-  var LETTER = /[\p{L}\p{N}]/u;
-  var b = Array.from(String(ref).normalize("NFC")).filter(function(ch) { return LETTER.test(ch); });
-  var j = 0;
-  var out = "";
-  for (var ch of Array.from(String(name).normalize("NFC"))) {
-    if (!LETTER.test(ch)) { out += ch; continue; }
-    var r = b[j++];
-    if (r == null || tags.fold(r) !== tags.fold(ch)) return null;
-    out += ch !== ch.toLowerCase() ? r.toUpperCase() : r.toLowerCase();
-  }
-  return j === b.length ? out : null;
-}
-// an accent is a Latin letter with a mark (é, ø, Å, Ü); symbols, emoji and
-// other scripts are not ("♫ Artist", "Friends諝", "GRYFF グリフ")
-var NOT_AN_ACCENT = /(?![\x00-\x7F])[^\p{Script=Latin}\p{M}]/u;
-function accentBook(min) {
-  var book = new Map(); // scope|base -> Map(word -> {n, trusted})
-  function baseOf(w) { return tags.fold(w).replace(/\s+/g, " ").trim(); }
-  return {
-    note: function(scope, key, word, n, isTrusted) {
-      if (!word || !NON_ASCII_LETTER.test(word)) return;
-      if (NOT_AN_ACCENT.test(word)) return;
-      [baseOf(word), "~" + skeleton(word)].forEach(function(b, i) {
-        if (i === 1 && !usableSkeleton(word, skeleton(word))) return;
-        var k = scope + "|" + (key == null ? "" : key + "|") + b;
-        var m = book.get(k);
-        if (!m) book.set(k, m = new Map());
-        var cur = m.get(word) || { n: 0, trusted: false };
-        cur.n += n;
-        cur.trusted = cur.trusted || !!isTrusted;
-        m.set(word, cur);
-      });
-    },
-    // the best-supported accented version of `plain`, or null
-    pick: function(scope, key, plain) {
-      var prefix = scope + "|" + (key == null ? "" : key + "|");
-      var m = book.get(prefix + baseOf(plain)) || book.get(prefix + "~" + tags.squash(plain));
-      if (!m) return null;
-      /** @type {{word: string, n: number, trusted: boolean, score: number}|null} */
-      var best = null;
-      m.forEach(function(v, word) {
-        if (nonAsciiCount(word) <= nonAsciiCount(plain)) return;
-        if (v.n < min && !v.trusted) return;
-        var score = v.n + (v.trusted ? min : 0);
-        if (!best || score > best.score) best = { word: word, n: v.n, trusted: v.trusted, score: score };
-      });
-      return best;
-    }
-  };
-}
-var WORD_SPLIT = /([^\p{L}\p{N}'’]+)/u;
-function wordsOf(title) { return String(title).split(WORD_SPLIT).filter(function(w) { return /\p{L}/u.test(w) && w.length >= 3; }); }
-// "JOGA" -> "JÓGA", "joga" -> "jóga", "Joga" -> "Jóga"
-function matchCase(word, like) {
-  if (like === like.toUpperCase() && like !== like.toLowerCase()) return word.toUpperCase();
-  if (like === like.toLowerCase()) return word.toLowerCase();
-  if (like[0] === like[0].toUpperCase()) return word[0].toUpperCase() + word.slice(1);
-  return word;
-}
-
 var WEAK_PLATFORM = new Set(["yt", "sc", "yt:archive"]);
 var TRUSTED_PLATFORM = new Set(["yt:topic", "sc:meta"]);
 var ALL_PLATFORM = new Set(["yt", "sc", "yt:topic", "sc:meta", "yt:archive"]);
