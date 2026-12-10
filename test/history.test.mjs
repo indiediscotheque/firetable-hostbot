@@ -1627,3 +1627,41 @@ test("countdown ranking from the history: songs with their uploads, saved for th
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("countdown backfill: each earlier year as the history stood then, moving year to year; a live year is never written over", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "backfill-"));
+  const run = (...args) => execFileSync(process.execPath, ["--no-warnings", "tools/history/cli.js", "--dir", dir, ...args], { cwd: ROOT, encoding: "utf8" });
+  try {
+    run("import-adam", FIX + "adam-trax.csv");
+    run("import-lastfm", FIX + "lastfm.csv", "--user", "room");
+    run("import-firebase", FIX + "firebase.json");
+    run("reconcile");
+    const store = require("../tools/history/store.js");
+    const backfill = require("../tools/history/countdown-backfill.js");
+    const db = store.open(dir);
+    const sent = [];
+    // 2024 was counted down live (its list has no about.backfilled)
+    const client = {
+      get: async (p, q) => (p === "countdown/years" && q ? { 2024: true } : p === "countdown/years/2024/about" ? null : null),
+      update: async (u) => sent.push(u)
+    };
+    const out = await backfill.backfill(db, { TZ: "UTC" }, { write: true, client, now: Date.UTC(2026, 11, 20), min: { djs: 1, years: 1 }, minSongs: 1 }, () => {});
+    const years = Object.keys(out).map(Number);
+    assert.ok(years.length >= 2, "the fixture's years: " + years);
+    assert.ok(years.every((y) => y >= 2016 && y < 2024), "from 2016, and only before the first live year");
+    const paths = Object.keys(sent[0]);
+    assert.ok(paths.every((p) => /^countdown\/years\/\d{4}$/.test(p) && !/2024/.test(p)));
+    const first = sent[0]["countdown/years/" + years[0]];
+    assert.equal(first.about.backfilled, true);
+    assert.equal(first[1].first, true, "the first year has nothing to move against");
+    const later = out[years[years.length - 1]];
+    assert.ok(later.every((r) => r.move !== undefined && !r.first), "later years say how each song moved");
+    assert.ok(later.every((r) => !("fd" in r)), "no DJ named");
+    // --to stops it early
+    const early = backfill.yearsToDo({}, { to: 2017 }, Date.UTC(2026, 11, 20), "UTC");
+    assert.deepEqual(early, [2016, 2017]);
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

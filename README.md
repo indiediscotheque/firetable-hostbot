@@ -339,6 +339,8 @@ The weekly Play history run works the ranking out again and saves it where only 
 
 **Rehearse it:** `!countdown rehearse` (supermods) holds the decks for 2 minutes, then counts down 5 songs from below the list (no spoilers) to a number one as soon as it can; `!countdown rehearse 8 9:30pm` counts down 8 to 9:30. Rehearsals are never posted. `!countdown stop` ends one (or the real thing), `!countdown resume` undoes that, `!countdown build` puts this year's plan together now and `!countdown check` checks every song again; both say only totals.
 
+**Earlier years:** the list is also worked out for every year before the first one counted down live, from 2016 (the first year the logs name who played each song), each as the history stood on that year's December 31: only the plays before then, votes fading from then (`tools/history/countdown-backfill.js`). They're on the list's page, marked as worked out afterwards, and give the first live countdown last year's list to move against. The weekly Play history run does it once by itself; tick **countdown_backfill** on the workflow to do it again. Last.fm's numbers are today's, and no first DJ is named. A year counted down live is never written over.
+
 **Where it lives:** `countdownRank` and `countdownPlan/<year>` (the bot's alone), `countdown/info` (the name, size, start and status) and `countdown/years/<year>` (each song once it has played), public. Needs the latest `firebase-rules.json` published.
 
 ## the YOUTUBE MUSIC playlist

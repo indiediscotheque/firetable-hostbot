@@ -117,20 +117,36 @@ function rowOf(c) {
  * @param {{dir?: string, write?: boolean, client?: Object, now?: number, min?: {djs: number, years: number}}} opts
  * @param {function(string): void} log
  */
-async function publishRank(db, env, opts, log) {
-  opts = opts || {};
-  var now = opts.now || Date.now();
+/**
+ * The ranking as the history stood at `o.now`: only the plays before then,
+ * votes fading from then, and "this year" that year's (a past year's list,
+ * for countdown-backfill.js, or today's).
+ * @param {*} db
+ * @param {Object} env - LASTFM_APIKEY, TZ, COUNTDOWN_PER_ARTIST, COUNTDOWN_ARTIST_GAP
+ * @param {{now: number, size?: number, min?: {djs: number, years: number}, plays?: Array<Object>, info?: Function}} o
+ * @param {function(string): void} log
+ */
+async function rankAt(db, env, o, log) {
   var tz = env.TZ || "UTC";
-  var year = score.yearOf(tz)(now);
-  var scores = score.roomScores(readPlays(db), { year: year, now: now, tz: tz });
-  var list = score.candidates(scores, songInfo(db), CANDIDATES, opts.min);
+  var year = score.yearOf(tz)(o.now - 1);
+  var plays = (o.plays || readPlays(db)).filter(function(p) { return p.at < o.now; });
+  var scores = score.roomScores(plays, { year: year, now: o.now, tz: tz });
+  var list = score.candidates(scores, o.info || songInfo(db), CANDIDATES, o.min);
   var listeners = await fetchListeners(db, env.LASTFM_APIKEY, list, log);
   // an artist's songs in the list: COUNTDOWN_PER_ARTIST, else 3
   var perArtist = Math.max(1, Math.min(10, Number(env.COUNTDOWN_PER_ARTIST) || score.PER_ARTIST));
   // and how many places apart they must be: COUNTDOWN_ARTIST_GAP, else 5
   var gap = Math.max(1, Math.min(20, Number(env.COUNTDOWN_ARTIST_GAP) || score.ARTIST_GAP));
   var capped = [];
-  var ranked = score.rank(list, listeners, SIZE, { perArtist: perArtist, gap: gap, capped: capped });
+  var ranked = score.rank(list, listeners, o.size || SIZE, { perArtist: perArtist, gap: gap, capped: capped });
+  return { ranked: ranked, capped: capped, perArtist: perArtist, gap: gap, scores: scores, year: year, tz: tz };
+}
+
+async function publishRank(db, env, opts, log) {
+  opts = opts || {};
+  var now = opts.now || Date.now();
+  var got = await rankAt(db, env, { now: now, min: opts.min }, log);
+  var ranked = got.ranked, capped = got.capped, perArtist = got.perArtist, gap = got.gap, scores = got.scores, year = got.year, tz = got.tz;
   if (opts.dir) {
     // the list, then the songs the artist cap left out (rank "capped"), best first
     var line = function(c, place) {
@@ -150,4 +166,4 @@ async function publishRank(db, env, opts, log) {
   return ranked;
 }
 
-module.exports = { publishRank: publishRank, readPlays: readPlays, songInfo: songInfo, rowOf: rowOf, SIZE: SIZE };
+module.exports = { publishRank: publishRank, rankAt: rankAt, readPlays: readPlays, songInfo: songInfo, rowOf: rowOf, SIZE: SIZE };

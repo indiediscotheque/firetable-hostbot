@@ -15,6 +15,7 @@ var genres = require("./genres");
 var archive = require("./archive");
 var library = require("./library");
 var countdown = require("./countdown");
+var countdownBackfill = require("./countdown-backfill");
 var tags = require("../../lib/tags");
 
 var ROOT = path.join(__dirname, "..", "..");
@@ -70,6 +71,9 @@ using it
   library [--write] [--no-years]      Discover's library pages (genres, DJs, artists, years, Rising, On this
         day); publish --write does this too. Reads the year playlists from YouTube Music (no quota).
         Also ranks the year-end countdown (countdown.csv; with --write, countdownRank for the bot)
+  countdown-backfill [--from 2016] [--to 2025] [--write]   the year-end countdown's lists for the years
+        before it was counted down live, each as the history stood on its December 31 (the weekly run
+        does this once by itself); a year counted down live is never written over
   refresh [--publish]                 fetch-firebase + fetch-lastfm + verify-uploads + reconcile + report (+ publish --write)
 
 options
@@ -110,6 +114,8 @@ async function pages(db, env, opts) {
   await library.publishLibrary(db, env, opts, log);
   try {
     await countdown.publishRank(db, env, { dir: opts.dir, write: opts.write }, log);
+    // the earlier years' lists, once (countdown-backfill.js)
+    if (opts.write) await countdownBackfill.ensureBackfill(db, env, {}, log);
   } catch (e) {
     log("countdown: couldn't work out the ranking (" + e.message + "); the bot keeps the last one");
   }
@@ -230,6 +236,9 @@ async function main() {
       }, log);
       // Discover's library pages go with every publish
       if (args.write && !args.off) await pages(db, env, { dir: dir, write: true });
+      break;
+    case "countdown-backfill":
+      await countdownBackfill.backfill(db, env, { write: !!args.write, from: args.from, to: args.to }, log);
       break;
     case "library":
       await pages(db, env, { dir: dir, write: !!args.write, fetchYears: !args.noYears });
