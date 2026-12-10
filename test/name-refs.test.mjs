@@ -68,11 +68,11 @@ test("a spreading fix reads the whole library once, builds the index, and the ne
   const lib = library();
   const db = fakeDb({ globalTracks: lib.tracks, globalSongs: lib.songs, globalWorks: lib.works, songHistory: {} });
   const nameRefs = refs.createNameRefs({ db: () => db, log: () => {} });
-  const said = [];
+  const said = [], retags = [];
   const st = createSpreadTags({
     db: () => db, nameRefs, gts: { learnSpelling: () => {}, reportNp: () => {}, lastTrack: () => null },
     serverNow: Date.now, botid: () => "bot", song: () => null, currentListRef: () => null,
-    discoverDo: () => {}, notify: () => {}, talk: (t) => said.push(t), log: () => {}
+    discoverDo: (name, fn) => fn({ retag: (ch) => retags.push(ch) }), notify: () => {}, talk: (t) => said.push(t), log: () => {}
   });
   const whole = () => db.reads.filter((p) => p === "globalTracks" || p === "globalSongs" || p === "globalWorks").length;
   await db.ref("globalTracks/1fix").update({ artist: "Poolside" });
@@ -80,6 +80,8 @@ test("a spreading fix reads the whole library once, builds the index, and the ne
   assert.equal(whole(), 3, "no index yet: the whole library, once");
   assert.equal(db.get("globalTracks/1copy").artist, "Poolside");
   assert.ok(db.get("globalNameRefs/poolside/t1guest") && db.get("globalNameRefsMeta").v === refs.VERSION, "the index is built");
+  assert.deepEqual(retags[0]["a:POOLSIDE"], { artist: "Poolside" }, "Discover hears of the artist respelled everywhere (lib/tag-fixes.js)");
+  assert.equal(retags[0]["1copy"].artist, "Poolside", "and of every upload it renamed");
   await db.ref("globalTracks/1fix").update({ artist: "POOLSIDE" });
   await st.run("b", { k: "1fix", a: "POOLSIDE", t: "Harvest Moon", fa: "Poolside", ft: "Harvest Moon", by: "bot" });
   assert.equal(whole(), 3, "the next fix reads no whole collection");

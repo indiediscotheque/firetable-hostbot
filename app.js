@@ -1328,7 +1328,7 @@ var discoverTick = function() {
       .then(function() { return d.refreshAllTime(); });
   });
   discoverJob("new releases", function(d) { return d.refreshNew(); });
-  discoverJob("retired data", function(d) { return d.retire(); });
+  discoverJob("tag fixes and retired data", function(d) { return d.sweepFixes().then(function() { return d.retire(); }); });
   discoverJob("theme nights", function(d) { return d.refreshThemes(24 * 400); });
   discoverJob("fires", function(d) { return d.refreshFires(); });
 };
