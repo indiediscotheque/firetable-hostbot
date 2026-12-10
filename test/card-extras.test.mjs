@@ -43,7 +43,9 @@ test("crowd: half the odds with 2 or fewer green, normal at 4, double from 8", (
 
 test("play log: what each play saves", () => {
   const e = entryFor({ type: 1, cid: "abc", artist: "A", title: "T", djid: "d", djname: "D", started: 1000, duration: 200 }, { ranOut: true, fires: 3, now: 61000, theme: "Indie" });
-  assert.deepEqual(e, { k: "1abc", a: "A", t: "T", s: null, dj: "D", djid: "d", w: 1000, d: 200, p: 60, sk: false, th: "Indie", f: 3 });
+  assert.deepEqual(e, { k: "1abc", a: "A", t: "T", s: null, dj: "D", djid: "d", w: 1000, d: 200, p: 60, sk: false, th: "Indie", f: 3, pc: null });
+  // the room's plays of it before this one, when the bot knows them (0: its first play here)
+  assert.equal(entryFor({ type: 1, cid: "abc", started: 1000, playcount: 0 }, { ranOut: true, fires: 0, now: 61000 }).pc, 0);
   assert.equal(entryFor({ cid: "x" }, { now: 1 }), null, "not started: nothing");
 });
 
