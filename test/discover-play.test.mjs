@@ -124,6 +124,45 @@ test("the countdown's lists come first: each year's songs, by rank, its bonus so
   assert.deepEqual(dp.countdownRows({ 2026: { 10: { cid: "b" }, 9: { cid: "a" }, about: {} }, x: {} }), [[{ cid: "a" }, { cid: "b" }, undefined]]);
 });
 
+test("the order, everywhere in Discover: a YouTube Music audio track, then SoundCloud in full, then a YouTube video", async () => {
+  // working music videos: one the room also played as an audio track (and on SoundCloud), one it played on
+  // SoundCloud, one with no other copy; a SoundCloud upload that plays (no audio track anywhere); a broken
+  // video whose only SoundCloud copy is a Go+ preview (the artist's video then); a SoundCloud upload whose
+  // old link was a video, now worse than the upload itself
+  const songs = [["Air", "Sexy Boy", 1, "vidaudio001", 60], ["Daft Punk", "Digital Love", 1, "vidsc000001", 50], ["Justice", "D.A.N.C.E.", 1, "vidonly0001", 40],
+    ["Lindstrom", "I Feel Space", 2, "555", 30], ["Royksopp", "Eple", 1, "brokenvid01", 20], ["Todd Terje", "Inspector Norse", 2, "556", 10]];
+  const db = fakeDb({ discover: { lib: { meta: { songs: songs.length, songsHash: "h1" }, songs: { 0: songs } },
+    play: { 2556: { t: 1, c: "oldvideo001", k: "v", at: 1 } } } });
+  const yt = { vidaudio001: { problem: 0, audio: false, dur: 250 }, roomaudio01: { problem: 0, audio: true, dur: 240 }, roomvideo01: { problem: 0, audio: false, dur: 260 },
+    vidsc000001: { problem: 0, audio: false, dur: 300 }, vidonly0001: { problem: 0, audio: false, dur: 280 }, artistvid01: { problem: 0, audio: false, dur: 270 }, oldvideo001: { problem: 0, audio: false, dur: 1 } };
+  const full = (id) => ({ id, permalink_url: "https://soundcloud.com/x/" + id, duration: 200000, full_duration: 200000 });
+  const sc = { 555: full(555), 556: full(556), 901: full(901), 902: full(902), 903: { ...full(903), policy: "SNIP", duration: 30000 } };
+  const room = { vidaudio001: [{ type: 1, cid: "roomvideo01" }, { type: 1, cid: "roomaudio01" }, { type: 2, cid: "902" }], vidsc000001: [{ type: 2, cid: "901" }], brokenvid01: [{ type: 2, cid: "903" }] };
+  const { job: j, calls } = job(db, { deps: {
+    verify: async (ids) => Object.fromEntries(ids.filter((id) => yt[id]).map((id) => [id, yt[id]])),
+    scStatus: async (cid) => sc[cid] || null,
+    uploadsOf: async (u) => room[u.cid] || [],
+    lookup: async (items) => {
+      calls.lookup.push(items.map((it) => it.name + (it.audio ? "" : " (video)")));
+      return { picks: items.map((it) => (!it.audio && it.name === "Royksopp - Eple" ? [{ cid: "artistvid01", audio: false }] : [])), looked: items.map(() => true), stats: {} };
+    }
+  } });
+  const s = await j.pass();
+  const play = db.get("discover/play") || {};
+  const kind = (k) => (play[k] ? play[k].k + ":" + play[k].c : "itself");
+  assert.equal(kind("1vidaudio001"), "a:roomaudio01", "another upload of the song that's its audio track beats SoundCloud");
+  assert.equal(kind("1vidsc000001"), "s:901", "a working music video gives way to SoundCloud in full");
+  assert.equal(kind("1vidonly0001"), "itself", "a working video with nothing better stays");
+  assert.equal(kind("2555"), "itself", "a SoundCloud upload that plays stays, short of an audio track");
+  assert.equal(kind("1brokenvid01"), "v:artistvid01", "a Go+ preview never plays: the artist's video does");
+  assert.equal(kind("2556"), "itself", "a video published for a SoundCloud upload that plays is cleared");
+  assert.deepEqual(calls.lookup, [["Air - Sexy Boy", "Daft Punk - Digital Love", "Justice - D.A.N.C.E.", "Lindstrom - I Feel Space", "Royksopp - Eple", "Todd Terje - Inspector Norse"],
+    ["Royksopp - Eple (video)"]], "only a broken link looks for the artist's video");
+  assert.equal(s.toAudio, 1);
+  assert.equal(s.toSoundcloud, 1);
+  assert.equal(s.toVideo, 1);
+});
+
 test("the next pass within a week reads nothing new and looks nothing up; a week later it checks again", async () => {
   const db = library();
   let now = T0;

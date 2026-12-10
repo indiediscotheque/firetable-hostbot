@@ -422,10 +422,12 @@ Members choose whether their name shows on these public pages: `users/<uid>/publ
 Needs the latest `firebase-rules.json` published (`discover`, `discoverCache`, the user settings, including `users/<uid>/featured`, the up to 6 cards a member picks for their DJ page, and indexes on `globalSongs/plays` and `globalTracks/song`); until then the log says once what it couldn't save and the bot carries on. The all-time chart needs the [play history](#play-history) published. `DISCOVER=false` turns it all off.
 
 ### Discover's playable links
-Every song Discover shows (the library's genre, artist, DJ and year pages, the song search, the charts, new releases and every year's [countdown](#the-year-end-countdown) list) links to one upload, the one the room played last. Uploads break: videos are taken down, made private, blocked or no longer embeddable, SoundCloud tracks become previews. So the bot works out what Discover should play for each song (`lib/discover-play.js`) and the site plays that:
-1. **the song's YouTube Music audio track**, when it has one that plays here, whether or not its own link works (a music video, a fan upload or a SoundCloud upload that plays is still swapped for it);
-2. otherwise, **when its own link is broken**: a **SoundCloud** upload of the song the room has played that plays in full, then the **artist's video** on YouTube (the official music video first), then **another upload** of the song the room has played that still plays;
-3. otherwise **its own link stays**, broken or not, and the song is looked up again a week later, until a copy turns up.
+Every song Discover shows (the library's genre, artist, DJ and year pages, the song search, the charts, new releases and every year's [countdown](#the-year-end-countdown) list) links to one upload, the one the room played last. Uploads break: videos are taken down, made private, blocked or no longer embeddable, SoundCloud tracks become previews. So the bot works out what Discover should play for each song (`lib/discover-play.js`) and the site plays that: the best working copy of the song there is, in this order, everywhere in Discover:
+1. **its YouTube Music audio track** (art track), whether the lookup finds it or the room has played an upload of the song that is one;
+2. **a SoundCloud upload that plays in full** (never a Go+ preview), the song's own or one the room has played;
+3. **a YouTube video**: the song's own when it plays; when it's broken, the **artist's video** (the official music video first), then **another upload** of the song the room has played that still plays.
+
+So a working music video gives way to a SoundCloud copy that plays in full, and a working SoundCloud upload only to an audio track. With no working copy anywhere **the link stays as it is**, and the song is looked up again a week later, until a copy turns up.
 
 What to play is published at `discover/play/<type><cid>` (`{t, c, k}`: the type, the upload, and `a` an audio track, `v` a video or `s` SoundCloud, plus a SoundCloud copy's page and artwork); no entry means the upload itself. The site asks for the songs on the page as it draws them (a small read each, once a visit), plays and saves (to a playlist, the crate or the room) the copy that plays, and shows its artwork in place of a broken video's grey thumbnail.
 
