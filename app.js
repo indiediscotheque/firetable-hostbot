@@ -405,6 +405,7 @@ var moveToBottom = function(listRef, key, entry) {
 };
 
 var flagAndRetry = function(listRef, key, track, code, message) {
+  countdown.failed(key); // a countdown song: its next upload, or the next song
   // keep everything saved with the track (artwork, page URL)
   var djid = theDJ.id;
   moveToBottom(listRef, key, bus.endOfSet(theDJ, Object.assign({}, track, { // a set's last track: the next one ends it
@@ -498,7 +499,8 @@ var applyArtworkColors = function(seq, image) {
 // listRef/track are the DJ's own list and entry, so a skip that lands while
 // this runs can't put the track back into someone else's list.
 var beginSong = function(seq, listRef, key, track, songInfo) {
-  if (decks.overLimit(listRef, key, track, songInfo)) return; // longer than the room allows: their next one
+  var counted = countdown.begin(songInfo); // a countdown song: its length and details (lib/countdown.js)
+  if (!counted && decks.overLimit(listRef, key, track, songInfo)) return; // longer than the room allows: their next one
   songLoading = false;
   if (!songInfo.image) songInfo.image = "img/idlogo.png";
   var totalseconds = songInfo.duration;
@@ -699,10 +701,11 @@ var startSong = function(noPrevPlay) {
     if (seq === startSeq && songLoading) lookupFailed(loadingSource, new Error("no answer in " + LOAD_TIMEOUT / 1000 + " seconds"));
   }, LOAD_TIMEOUT);
   updateThings();
-  queueRef = djListRef(theDJ.id);
+  var countdownList = countdown.listRef(theDJ.id); // the year-end countdown plays from its plan (lib/countdown.js)
+  queueRef = countdownList || djListRef(theDJ.id);
 
   var listRef = queueRef; // this DJ's list, even if queueRef moves on meanwhile
-  repeats.firstPlayable(listRef).then(function(found) {
+  (countdownList ? countdown.pick() : repeats.firstPlayable(listRef)).then(function(found) {
     if (seq !== startSeq) return; // skipped or restarted meanwhile
     var skippedNote = repeatMessages && found && theDJ.id !== botid && repeats.notice(theDJ.id, found);
     if (skippedNote) notify(theDJ.id, skippedNote, { kind: "track", name: theDJ.name, ttl: 60 * 60 });
@@ -1509,6 +1512,7 @@ var room = {
   get ytmusic() { return ytmusic; },
   get theme() { return theme; },
   get tagReview() { return tagReview; },
+  get countdown() { return countdown; },
   get startSeq() { return startSeq; },
   get skipNoticeFor() { return skipNoticeFor; },
   set skipNoticeFor(v) { skipNoticeFor = v; },
@@ -1600,6 +1604,7 @@ var markChatReady = function() {
   push.init();
   bus.start();
   moderation.start();
+  countdown.start();
 };
 
 var chatFeedRef = firebase.database().ref("chatFeed");
@@ -1648,38 +1653,14 @@ var playsReply = function() {
   talk(msg + ".");
 };
 
-// Tag questions the history toolkit couldn't settle on its own (publish puts
-// them in tagReview). Mods answer them in chat a few at a time; the next
-// history refresh uses the answers and never asks again.
-var tagReview = {
-  next: function() {
-    firebase.database().ref("tagReview").orderByChild("n").limitToFirst(200).once("value").then(function(snap) {
-      var open = [];
-      snap.forEach(function(c) { var v = c.val(); if (v && !v.decision) open.push(v); });
-      if (!open.length) return talk("No tag questions waiting. 🎉");
-      var q = open[0];
-      talk("#" + q.n + " (" + open.length + " waiting): same track? `" + q.a + "` vs `" + q.b + "`" + (q.why ? " (" + q.why + ")" : "") + ". Answer `!same " + q.n + "` or `!different " + q.n + "`.");
-    }).catch(function(err) {
-      console.log("tag review error:", err && err.message);
-      talk("I couldn't read the tag questions.");
-    });
-  },
-  answer: function(args, decision, by) {
-    var n = parseInt(String(args || "").replace(/^#/, ""), 10);
-    if (!(n > 0)) return talk("Which one? Like `!" + (decision == "merge" ? "same" : "different") + " 12`.");
-    var ref = firebase.database().ref("tagReview");
-    ref.orderByChild("n").equalTo(n).once("value").then(function(snap) {
-      var key = null;
-      snap.forEach(function(c) { key = c.key; });
-      if (!key) return talk("I can't find question #" + n + ".");
-      return ref.child(key).update({ decision: decision, by: by, at: Date.now() }).then(function() {
-        talk("Got it: #" + n + (decision == "merge" ? " is the same track." : " stays separate.") + " `!review` for the next one.");
-      });
-    }).catch(function(err) {
-      console.log("tag review error:", err && err.message);
-    });
-  }
-};
+// Tag questions the history couldn't settle, answered by mods in chat (lib/tag-review.js)
+var tagReview = require("./lib/tag-review").createTagReview({ db: function() { return firebase.database(); }, talk: function(txt) { return talk(txt); } });
+
+// The year-end countdown (lib/countdown.js): the room's favourite songs, number one at midnight on New Year's Eve
+var countdown = require("./lib/countdown").createCountdown(room, {
+  db: function() { return firebase.database(); }, media: media, checks: checks, now: serverNow, env: process.env,
+  publicName: function(name) { var uid = uidLookup(name); return uid && users[uid] && users[uid].publicName === false ? null : name; }
+});
 
 // ─── The global tag system and spreading tag fixes (lib/gts.js) ─────────────
 var tagSystem = require("./lib/gts").createGts({

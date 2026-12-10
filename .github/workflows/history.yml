@@ -61,6 +61,10 @@ on:
         description: "Read the whole room database (normally only what's new: the play log since the last run, and the lists of DJs in the room since then; everything every 28 days)"
         type: boolean
         default: false
+      countdown_backfill:
+        description: "Work out The Indie Discotheque 100 again for every year before it was counted down live (2016 on), and publish them"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -80,6 +84,10 @@ jobs:
       FIRETABLE_PASS: ${{ secrets.FIRETABLE_PASS }}
       LASTFM_APIKEY: ${{ secrets.LASTFM_APIKEY }}
       LASTFM_USERNAME: ${{ secrets.LASTFM_USERNAME }}
+      # the year-end countdown: songs an artist may have in the list (repository variable; default 3)
+      COUNTDOWN_PER_ARTIST: ${{ vars.COUNTDOWN_PER_ARTIST }}
+      # and how many places apart an artist's songs must be (default 5)
+      COUNTDOWN_ARTIST_GAP: ${{ vars.COUNTDOWN_ARTIST_GAP }}
       YOUTUBE_KEY: ${{ secrets.YOUTUBE_KEY }}
       SOUNDCLOUD_KEY: ${{ secrets.SOUNDCLOUD_KEY }}
       DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
@@ -171,6 +179,12 @@ jobs:
               echo "Discover's library pages were published." >> "$GITHUB_STEP_SUMMARY"
             fi
           fi
+
+      - name: The year-end countdown's earlier years
+        if: ${{ inputs.countdown_backfill && !inputs.undo }}
+        run: |
+          npm run history -- countdown-backfill --write
+          echo "The Indie Discotheque 100's earlier years were worked out and published." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep this run's data for the next one
         if: always()

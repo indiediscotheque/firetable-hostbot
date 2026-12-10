@@ -466,6 +466,16 @@ await expect("ALLOWED", "bot keeps release dates", db("bot").ref("discoverCache/
 await expect("DENIED", "a member reads the bot's Discover cache", eve.ref("discoverCache").once("value"));
 await expect("DENIED", "a visitor reads the play log", visitor.ref("playLog").once("value"));
 // the playing song's 🔥 count, for the site's live stage (it can't read the chat)
+// the year-end countdown: the plan and the ranking are the bot's secret; what has played is public
+await expect("ALLOWED", "bot saves the countdown's ranking", db("bot").ref("countdownRank").set({ at: 1, year: 2026, rows: [{ s: "s1", a: "A", t: "B" }] }));
+await expect("DENIED", "a member reads the countdown's ranking", eve.ref("countdownRank").once("value"));
+await expect("DENIED", "a visitor reads the countdown's ranking", visitor.ref("countdownRank").once("value"));
+await expect("ALLOWED", "bot saves the countdown's plan", db("bot").ref("countdownPlan/2026").set({ key: "2026", list: [{ rank: 1, s: "s1" }], pos: 0 }));
+await expect("DENIED", "a member reads the countdown's plan", eve.ref("countdownPlan/2026").once("value"));
+await expect("DENIED", "a member changes the countdown's plan", eve.ref("countdownPlan/2026/pos").set(99));
+await expect("ALLOWED", "bot reveals a countdown song", db("bot").ref("countdown/years/2026/37").set({ rank: 37, a: "A", t: "B" }));
+await expect("ALLOWED", "a visitor reads the countdown so far", visitor.ref("countdown").once("value"));
+await expect("DENIED", "a member writes the countdown", eve.ref("countdown/info").set({ status: "done" }));
 await expect("ALLOWED", "bot publishes the song's fires", db("bot").ref("songFires").set({ started: 1700000000000, count: 3 }));
 await expect("ALLOWED", "a visitor reads the song's fires", visitor.ref("songFires").once("value"));
 await expect("DENIED", "a member sets the song's fires", eve.ref("songFires").set({ started: 1700000000000, count: 99 }));

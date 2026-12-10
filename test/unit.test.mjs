@@ -1475,9 +1475,19 @@ const seat = (id) => ({ name: id, id, plays: 0 });
 test("commands: every one belongs to one group and is a function", () => {
   const names = commandGroups.flatMap((g) => Object.keys(g));
   assert.equal(new Set(names).size, names.length, "no command in two groups");
-  assert.equal(names.length, 70);
+  assert.equal(names.length, 71);
   for (const g of commandGroups) for (const [name, fn] of Object.entries(g)) assert.equal(typeof fn, "function", "!" + name);
-  for (const n of ["addme", "removeme", "skip", "theme", "suggest", "flag", "bpm", "fixtags", "grab", "dance", "ytsync", "swaps", "links"]) assert.ok(names.includes(n), "!" + n);
+  for (const n of ["addme", "removeme", "skip", "theme", "suggest", "flag", "bpm", "fixtags", "grab", "dance", "ytsync", "swaps", "links", "countdown"]) assert.ok(names.includes(n), "!" + n);
+});
+
+test("commands: while the year-end countdown holds the decks, what it turns down doesn't run; !countdown goes to it", () => {
+  const asked = [];
+  const countdown = { refuses: (command) => command === "addme", command: (m) => asked.push(m.args) };
+  const room = fakeRoom([], { countdown });
+  say(room, "u1", "!addme");
+  assert.deepEqual(room.calls, [], "nobody seated");
+  say(room, "u1", "!countdown rehearse 4");
+  assert.deepEqual(asked, ["rehearse 4"]);
 });
 
 test("commands: !links says how Discover's links are doing, and !links now (mods) runs a pass", () => {

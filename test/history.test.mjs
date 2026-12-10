@@ -1544,3 +1544,124 @@ test("the weekly read is incremental: the play log since the last run, the lists
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("countdown ranking: many DJs beat one DJ's devotion, votes fade, Last.fm only nudges, holidays and a fourth song by an artist are out", () => {
+  const score = require("../tools/history/countdown-score.js");
+  const Y = (y, m = 5) => Date.UTC(y, m, 10, 20);
+  const now = Y(2026, 11);
+  const plays = [];
+  // "loved": 12 DJs over the years, once or twice each
+  for (let d = 0; d < 12; d++) for (let y = 2016 + (d % 6); y <= 2016 + (d % 6) + 1; y++) plays.push({ song: "loved", at: Y(y), dj: "dj" + d });
+  // "hobby": one DJ, 400 plays over 3 years, and 3 more DJs once
+  for (let i = 0; i < 400; i++) plays.push({ song: "hobby", at: Y(2023 + (i % 3), i % 12), dj: "fan" });
+  for (let d = 0; d < 3; d++) plays.push({ song: "hobby", at: Y(2025), dj: "x" + d });
+  // "faded": the same 12 DJs as "loved", but all of it ten years ago
+  for (let d = 0; d < 12; d++) for (let y = 2013; y <= 2014; y++) plays.push({ song: "faded", at: Y(y), dj: "dj" + d });
+  // "early": the years before the logs named DJs: anonymous plays over 5 years
+  for (let y = 2012; y <= 2016; y++) for (let i = 0; i < 30; i++) plays.push({ song: "early", at: Y(y, i % 12), dj: null });
+  // "xmas": popular, but a holiday song
+  for (let d = 0; d < 20; d++) plays.push({ song: "xmas", at: Y(2025, 11), dj: "dj" + d });
+  const s = score.roomScores(plays, { year: 2026, now, tz: "America/Chicago" });
+  assert.equal(s.get("loved").djs, 12);
+  assert.ok(s.get("loved").room > s.get("hobby").room * 1.5, "12 DJs beat one DJ's 400 plays");
+  assert.ok(s.get("loved").room > s.get("faded").room, "a song the room still plays beats one it moved on from");
+  assert.ok(s.get("faded").room > s.get("loved").room * 0.5, "but a classic never loses more than half");
+  assert.equal(s.get("early").djs, 0);
+  const info = { loved: { a: "Band A", t: "Loved" }, hobby: { a: "Band B", t: "Hobby" }, faded: { a: "Band C", t: "Faded" }, early: { a: "Band D", t: "Early" }, xmas: { a: "Band E", t: "Christmas Song" } };
+  const list = score.candidates(s, (k) => info[k]);
+  assert.deepEqual(list.map((c) => c.s).sort(), ["early", "faded", "hobby", "loved"], "the holiday song is out; four years of anonymous plays are in");
+  // the world can't reorder a big gap in the room, but it does break a close one
+  const lfm = { loved: 5000, hobby: 9e6, faded: 3e6, early: 100 };
+  const ranked = score.rank(list, (c) => lfm[c.s], 10);
+  assert.equal(ranked[0].s, "loved", "Last.fm's millions don't lift a one-DJ song over the room's favourite");
+  assert.ok(ranked.every((r) => r.score >= r.room * 0.8 - 1e-9 && r.score <= r.room * 1.2 + 1e-9), "Last.fm moves a score 20% at most");
+  assert.match(ranked[0].why, /^Played by 12 DJs over \d+ years · 5,000 listeners on Last\.fm$/);
+  const close = score.rank([{ s: "p", a: "P", t: "p", room: 100, djs: 5, y0: 2020 }, { s: "q", a: "Q", t: "q", room: 101, djs: 5, y0: 2020 }], (c) => ({ p: 2e6, q: 3000 })[c.s], 2);
+  assert.equal(close[0].s, "p", "between two songs the room loves about the same, the one the world knows comes first");
+  // an artist gets three songs at most
+  const many = [1, 2, 3, 4].map((i) => ({ s: "m" + i, a: i === 4 ? "The Band feat. Someone" : "the band", t: "Song " + i, room: 50 - i, djs: 5, y0: 2015 }));
+  assert.deepEqual(score.rank(many, () => null, 10).map((r) => r.s), ["m1", "m2", "m3"]);
+  const capped = [];
+  assert.deepEqual(score.rank(many, () => null, 10, { perArtist: 2, capped }).map((r) => r.s), ["m1", "m2"], "the cap is a setting");
+  assert.deepEqual(capped.map((r) => r.s), ["m3", "m4"], "and what it left out is kept, for countdown.csv");
+  // an artist's songs at least 5 places apart: never 3, 2 and 1 by one artist
+  const top = [{ s: "a1", a: "Cut Copy", t: "1", room: 100 }, { s: "a2", a: "Cut Copy", t: "2", room: 99 }, { s: "a3", a: "Cut Copy feat. X", t: "3", room: 98 },
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ s: "o" + i, a: "Other " + i, t: String(i), room: 90 - i }))].map((x) => ({ ...x, djs: 5, y0: 2015 }));
+  const spaced = score.rank(top, () => null, 11);
+  const at = (id) => spaced.findIndex((r) => r.s === id);
+  assert.deepEqual([at("a1"), at("a2"), at("a3")], [0, 5, 10], "the best stays on top; the others move down just far enough");
+  assert.ok(spaced[at("a2")].spaced && !spaced[at("a1")].spaced);
+  assert.deepEqual(spaced.filter((r) => /^o/.test(r.s)).map((r) => r.s), ["o1", "o2", "o3", "o4", "o5", "o6", "o7", "o8"], "everything else keeps its order");
+  assert.deepEqual(score.rank(top, () => null, 3, { gap: 1 }).map((r) => r.s), ["a1", "a2", "a3"], "a gap of 1 turns it off");
+  // the year of a play is the room's own (Chicago): just before midnight on Dec 31 is still the old year
+  const yearOf = score.yearOf("America/Chicago");
+  assert.equal(yearOf(Date.UTC(2027, 0, 1, 3)), 2026);
+  assert.equal(yearOf(Date.UTC(2027, 0, 1, 7)), 2027);
+});
+
+test("countdown ranking from the history: songs with their uploads, saved for the bot only with --write", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "countdown-"));
+  const run = (...args) => execFileSync(process.execPath, ["--no-warnings", "tools/history/cli.js", "--dir", dir, ...args], { cwd: ROOT, encoding: "utf8" });
+  try {
+    run("import-adam", FIX + "adam-trax.csv");
+    run("import-lastfm", FIX + "lastfm.csv", "--user", "room");
+    run("import-firebase", FIX + "firebase.json");
+    run("reconcile");
+    const store = require("../tools/history/store.js");
+    const countdown = require("../tools/history/countdown.js");
+    const db = store.open(dir);
+    const quiet = () => {};
+    // the fixture is small: let every played song in
+    const ranked = await countdown.publishRank(db, { TZ: "UTC" }, { dir, write: false, now: Date.UTC(2026, 11, 20), min: { djs: 1, years: 1 } }, quiet);
+    assert.ok(ranked.length >= 2, "the fixture's songs are ranked");
+    assert.ok(ranked.every((r) => r.cid && r.type && r.a && r.t && r.why), "each with an upload to play and a reason");
+    assert.ok(ranked.every((r, i) => i === 0 || ranked[i - 1].score >= r.score), "best first");
+    assert.match(readFileSync(join(dir, "countdown.csv"), "utf8"), /^rank,artist,title,score,room,world,djs/);
+    const sent = [];
+    await countdown.publishRank(db, { TZ: "UTC" }, { write: true, client: { update: async (u) => sent.push(u) }, now: Date.UTC(2026, 11, 20) }, quiet);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(Object.keys(sent[0]), ["countdownRank"]);
+    assert.equal(sent[0].countdownRank.year, 2026);
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("countdown backfill: each earlier year as the history stood then, moving year to year; a live year is never written over", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "backfill-"));
+  const run = (...args) => execFileSync(process.execPath, ["--no-warnings", "tools/history/cli.js", "--dir", dir, ...args], { cwd: ROOT, encoding: "utf8" });
+  try {
+    run("import-adam", FIX + "adam-trax.csv");
+    run("import-lastfm", FIX + "lastfm.csv", "--user", "room");
+    run("import-firebase", FIX + "firebase.json");
+    run("reconcile");
+    const store = require("../tools/history/store.js");
+    const backfill = require("../tools/history/countdown-backfill.js");
+    const db = store.open(dir);
+    const sent = [];
+    // 2024 was counted down live (its list has no about.backfilled)
+    const client = {
+      get: async (p, q) => (p === "countdown/years" && q ? { 2024: true } : p === "countdown/years/2024/about" ? null : null),
+      update: async (u) => sent.push(u)
+    };
+    const out = await backfill.backfill(db, { TZ: "UTC" }, { write: true, client, now: Date.UTC(2026, 11, 20), min: { djs: 1, years: 1 }, minSongs: 1 }, () => {});
+    const years = Object.keys(out).map(Number);
+    assert.ok(years.length >= 2, "the fixture's years: " + years);
+    assert.ok(years.every((y) => y >= 2016 && y < 2024), "from 2016, and only before the first live year");
+    const paths = Object.keys(sent[0]);
+    assert.ok(paths.every((p) => /^countdown\/years\/\d{4}$/.test(p) && !/2024/.test(p)));
+    const first = sent[0]["countdown/years/" + years[0]];
+    assert.equal(first.about.backfilled, true);
+    assert.equal(first[1].first, true, "the first year has nothing to move against");
+    const later = out[years[years.length - 1]];
+    assert.ok(later.every((r) => r.move !== undefined && !r.first), "later years say how each song moved");
+    assert.ok(later.every((r) => !("fd" in r)), "no DJ named");
+    // --to stops it early
+    const early = backfill.yearsToDo({}, { to: 2017 }, Date.UTC(2026, 11, 20), "UTC");
+    assert.deepEqual(early, [2016, 2017]);
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
