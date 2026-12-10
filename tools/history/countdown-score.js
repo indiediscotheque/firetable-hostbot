@@ -155,8 +155,11 @@ function candidates(scores, infoOf, max, min) {
  * @param {Array<Object>} list - candidates()
  * @param {function(Object): ?number} listenersOf - Last.fm listeners, or null when unknown
  * @param {number} size - how many to keep
+ * @param {{perArtist?: number, capped?: Array<Object>}} [o] - songs an artist may have (PER_ARTIST), and a list
+ *   that gets the songs the cap left out (for countdown.csv)
  */
-function rank(list, listenersOf, size) {
+function rank(list, listenersOf, size, o) {
+  var cap = (o && o.perArtist) || PER_ARTIST;
   var known = list.map(function(c) { return listenersOf(c); }).filter(function(n) { return n > 0; }).sort(function(a, b) { return a - b; });
   var place = function(n) {
     if (!(n > 0) || known.length < 2) return 0.5;
@@ -175,7 +178,10 @@ function rank(list, listenersOf, size) {
   scored.forEach(function(c) {
     if (out.length >= size) return;
     var k = artistKey(c.a);
-    if ((perArtist.get(k) || 0) >= PER_ARTIST) return;
+    if ((perArtist.get(k) || 0) >= cap) {
+      if (o && o.capped) o.capped.push(Object.assign(c, { why: whyOf(c), capped: true }));
+      return;
+    }
     perArtist.set(k, (perArtist.get(k) || 0) + 1);
     c.why = whyOf(c);
     out.push(c);

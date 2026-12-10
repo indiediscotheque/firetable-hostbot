@@ -1581,6 +1581,9 @@ test("countdown ranking: many DJs beat one DJ's devotion, votes fade, Last.fm on
   // an artist gets three songs at most
   const many = [1, 2, 3, 4].map((i) => ({ s: "m" + i, a: i === 4 ? "The Band feat. Someone" : "the band", t: "Song " + i, room: 50 - i, djs: 5, y0: 2015 }));
   assert.deepEqual(score.rank(many, () => null, 10).map((r) => r.s), ["m1", "m2", "m3"]);
+  const capped = [];
+  assert.deepEqual(score.rank(many, () => null, 10, { perArtist: 2, capped }).map((r) => r.s), ["m1", "m2"], "the cap is a setting");
+  assert.deepEqual(capped.map((r) => r.s), ["m3", "m4"], "and what it left out is kept, for countdown.csv");
   // the year of a play is the room's own (Chicago): just before midnight on Dec 31 is still the old year
   const yearOf = score.yearOf("America/Chicago");
   assert.equal(yearOf(Date.UTC(2027, 0, 1, 3)), 2026);

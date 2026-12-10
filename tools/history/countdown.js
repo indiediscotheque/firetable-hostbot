@@ -113,7 +113,7 @@ function rowOf(c) {
 /**
  * Work out the ranking; with `write`, save it for the bot.
  * @param {*} db - the history (store.open)
- * @param {Object} env - LASTFM_APIKEY, TZ, and the bot's login to write with
+ * @param {Object} env - LASTFM_APIKEY, TZ, COUNTDOWN_PER_ARTIST, and the bot's login to write with
  * @param {{dir?: string, write?: boolean, client?: Object, now?: number, min?: {djs: number, years: number}}} opts
  * @param {function(string): void} log
  */
@@ -125,12 +125,19 @@ async function publishRank(db, env, opts, log) {
   var scores = score.roomScores(readPlays(db), { year: year, now: now, tz: tz });
   var list = score.candidates(scores, songInfo(db), CANDIDATES, opts.min);
   var listeners = await fetchListeners(db, env.LASTFM_APIKEY, list, log);
-  var ranked = score.rank(list, listeners, SIZE);
+  // an artist's songs in the list: COUNTDOWN_PER_ARTIST, else 3
+  var perArtist = Math.max(1, Math.min(10, Number(env.COUNTDOWN_PER_ARTIST) || score.PER_ARTIST));
+  var capped = [];
+  var ranked = score.rank(list, listeners, SIZE, { perArtist: perArtist, capped: capped });
   if (opts.dir) {
+    // the list, then the songs the artist cap left out (rank "capped"), best first
+    var line = function(c, place) {
+      return [place, c.a, c.t, c.score.toFixed(1), c.room.toFixed(1), c.world.toFixed(2), c.djs, c.years, c.y0, c.y1, c.plays, c.yd, c.lfm || "", c.why];
+    };
     csv.writeCsv(path.join(opts.dir, "countdown.csv"), ["rank", "artist", "title", "score", "room", "world", "djs", "years", "first_year", "last_year", "plays", "djs_this_year", "lastfm_listeners", "why"],
-      ranked.map(function(c, i) {
-        return [i + 1, c.a, c.t, c.score.toFixed(1), c.room.toFixed(1), c.world.toFixed(2), c.djs, c.years, c.y0, c.y1, c.plays, c.yd, c.lfm || "", c.why];
-      }));
+      ranked.map(function(c, i) { return line(c, i + 1); }).concat(capped.filter(function(c) { return ranked.length && c.score >= ranked[ranked.length - 1].score; }).map(function(c) {
+        return line(c, "capped (" + perArtist + " an artist)");
+      })));
   }
   log("countdown: " + ranked.length + " songs ranked from " + scores.size.toLocaleString("en-US") + (ranked.length ? "; number one today: " + ranked[0].a + " - " + ranked[0].t : ""));
   if (!opts.write) return ranked;

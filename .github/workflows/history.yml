@@ -80,6 +80,8 @@ jobs:
       FIRETABLE_PASS: ${{ secrets.FIRETABLE_PASS }}
       LASTFM_APIKEY: ${{ secrets.LASTFM_APIKEY }}
       LASTFM_USERNAME: ${{ secrets.LASTFM_USERNAME }}
+      # the year-end countdown: songs an artist may have in the list (repository variable; default 3)
+      COUNTDOWN_PER_ARTIST: ${{ vars.COUNTDOWN_PER_ARTIST }}
       YOUTUBE_KEY: ${{ secrets.YOUTUBE_KEY }}
       SOUNDCLOUD_KEY: ${{ secrets.SOUNDCLOUD_KEY }}
       DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
