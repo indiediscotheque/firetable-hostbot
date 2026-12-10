@@ -311,5 +311,6 @@ test("countdown: never announced short; before the first ranking the room's most
   assert.equal(p && p.size, 100, "a full hundred");
   assert.equal(p.from, "room's most played songs");
   assert.equal(n.db.get("countdown/info").size, 100);
+  assert.equal(n.db.get("countdown/info").full, true, "and says it's the full list");
   assert.equal(p.list[0].s, "g1");
 });
