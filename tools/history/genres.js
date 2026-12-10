@@ -58,7 +58,10 @@ var topTags = function(j, key) {
 // Last.fm: artists' top tags, then tracks' (most played first)
 async function fetchLastfmTags(db, apiKey, opts, log) {
   if (!apiKey) { log("genres: Last.fm skipped (no LASTFM_APIKEY)"); return 0; }
-  var lastfmCall = require("./sources").lastfmCall;
+  var lastfmCall = require("./lastfm").lastfmCall;
+  // a method Last.fm refuses for good: said once at the end, nothing kept
+  var refusals = new Set();
+  var refused = function(e) { var no = require("./lastfm").lastfmRefused(e); if (no) refusals.add(e.message); return no; };
   var tracks = playedTracks(db);
   var artistsDone = known(db, "lfm-artist");
   var artists = artistsByPlays(tracks).filter(function(a) { return !artistsDone.has(a.key); }).slice(0, opts.artists != null ? Number(opts.artists) : 5000);
@@ -70,25 +73,30 @@ async function fetchLastfmTags(db, apiKey, opts, log) {
   var jobs = artists.map(function(a) {
     return async function() {
       var r = null;
-      try { r = { name: a.name, tags: topTags(await lastfmCall({ method: "artist.gettoptags", artist: a.name, autocorrect: 1 }, apiKey), "toptags") }; } catch (e) { if (e.code !== 6) log("  " + a.name + ": " + e.message); }
+      try { r = { name: a.name, tags: topTags(await lastfmCall({ method: "artist.gettoptags", artist: a.name, autocorrect: 1 }, apiKey), "toptags") }; } catch (e) { if (refused(e)) return false; if (e.code !== 6) log("  " + a.name + ": " + e.message); }
       save(db, "lfm-artist", a.key, r);
+      return true;
     };
   }).concat(todoTracks.map(function(t) {
     return async function() {
       var r = null;
-      try { r = { tags: topTags(await lastfmCall({ method: "track.gettoptags", artist: t.artists[0] || t.artist, track: t.base, autocorrect: 1 }, apiKey), "toptags") }; } catch (e) { if (e.code !== 6) log("  " + t.artist + " - " + t.title + ": " + e.message); }
+      try { r = { tags: topTags(await lastfmCall({ method: "track.gettoptags", artist: t.artists[0] || t.artist, track: t.base, autocorrect: 1 }, apiKey), "toptags") }; } catch (e) { if (refused(e)) return false; if (e.code !== 6) log("  " + t.artist + " - " + t.title + ": " + e.message); }
       save(db, "lfm-track", t.id, r);
+      return true;
     };
   }));
   // four at a time (Last.fm allows about five requests a second), within the time
   var n = 0;
   var until = Date.now() + minutes * 60000;
   for (var i = 0; i < jobs.length && Date.now() < until; i += 4) {
-    await Promise.all(jobs.slice(i, i + 4).map(function(job) { return job(); }));
+    var asked = await Promise.all(jobs.slice(i, i + 4).map(function(job) { return job(); }));
     n += Math.min(4, jobs.length - i);
     if (n % 1000 < 4) log("  " + n + "...");
-    await fb.sleep(400);
+    // refused ones went nowhere (and aren't kept, so they're asked again
+    // once Last.fm answers): no pause for them
+    if (asked.some(Boolean)) await fb.sleep(400);
   }
+  if (refusals.size) refusals.forEach(function(m) { log("::warning::Last.fm tags skipped: " + m); });
   if (n < jobs.length) log("  " + n + " done; the rest on the next runs");
   return n;
 }

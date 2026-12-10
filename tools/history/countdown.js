@@ -80,15 +80,20 @@ async function fetchListeners(db, apiKey, list, log) {
   var todo = list.filter(function(c) { var h = have.get(c.s); return !h || h.at < fresh; });
   if (apiKey && todo.length) {
     log("countdown: asking Last.fm how many listen to " + todo.length + " songs...");
-    var call = require("./sources").lastfmCall;
+    var call = require("./lastfm").lastfmCall;
     var save = db.prepare("INSERT OR REPLACE INTO lookups (kind, query, result, fetched_at) VALUES ('lfm-pop', ?, ?, ?)");
-    for (var i = 0; i < todo.length; i += 4) {
+    var refused = require("./lastfm").lastfmRefused;
+    /** @type {any} */
+    var no = null; // a refusal, kept by the calls below
+    for (var i = 0; i < todo.length && !no; i += 4) {
       await Promise.all(todo.slice(i, i + 4).map(async function(c) {
         var n = null;
         try {
           var j = await call({ method: "track.getInfo", artist: c.lead, track: c.base, autocorrect: 1 }, apiKey);
           n = Number(j && j.track && j.track.listeners) || null;
         } catch (e) {
+          // refused for good: the list goes on with what's kept, unnudged for the rest
+          if (refused(e)) { no = e; return; }
           if (e.code !== 6) { log("  " + c.a + " - " + c.t + ": " + e.message); return; }
         }
         save.run(c.s, JSON.stringify({ n: n }), Date.now());
@@ -96,6 +101,7 @@ async function fetchListeners(db, apiKey, list, log) {
       }));
       await new Promise(function(r) { setTimeout(r, 400); });
     }
+    if (no) log("::warning::countdown: Last.fm's listeners skipped: " + no.message);
   } else if (!apiKey) {
     log("countdown: no LASTFM_APIKEY, so the list is the room's alone");
   }

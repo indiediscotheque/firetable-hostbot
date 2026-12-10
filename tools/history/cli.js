@@ -248,7 +248,14 @@ async function main() {
       await sources.fetchFirebase(db, env, { dir: dir, full: !!args.full }, log);
       if (env.LASTFM_APIKEY && env.LASTFM_USERNAME) {
         log("== Last.fm");
-        await sources.fetchLastfm(db, env.LASTFM_APIKEY, env.LASTFM_USERNAME, log);
+        // the room's scrobbles add to its history; a refusal (Last.fm keeps
+        // them for Pro accounts now) leaves them out, not the whole run
+        try {
+          await sources.fetchLastfm(db, env.LASTFM_APIKEY, env.LASTFM_USERNAME, log);
+        } catch (e) {
+          if (!sources.lastfmRefused(e)) throw e;
+          log("::warning::Last.fm scrobbles skipped: " + e.message);
+        }
       }
       log("== uploads");
       var checked = await verify.verifyUploads(db, env, { maxQuota: args.maxQuota }, log);

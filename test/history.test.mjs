@@ -1665,3 +1665,26 @@ test("countdown backfill: each earlier year as the history stood then, moving ye
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Last.fm refusing a method for good (Pro only) is asked once, kept from the cache and leaves the rest of the run alone", async () => {
+  const lastfm = require("../tools/history/lastfm.js");
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    const method = new URL(url).searchParams.get("method");
+    asked.push(method);
+    if (method === "user.getrecenttracks") return new Response(JSON.stringify({ error: 33, message: "Pro Required" }));
+    return new Response(JSON.stringify({ track: { listeners: "1234" } }));
+  };
+  try {
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(lastfm.lastfmCall({ method: "user.getrecenttracks", user: "room" }, "k"), (e) => lastfm.lastfmRefused(e) && e.code === 33);
+    }
+    assert.deepEqual(asked, ["user.getrecenttracks"], "asked once; the others failed at once");
+    const j = await lastfm.lastfmCall({ method: "track.getInfo", artist: "Foals", track: "My Number" }, "k");
+    assert.equal(j.track.listeners, "1234", "other methods still answer");
+    assert.equal(lastfm.lastfmRefused(Object.assign(new Error("x"), { code: 6 })), false, "not found is an answer, not a refusal");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

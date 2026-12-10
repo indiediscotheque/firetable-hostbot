@@ -39,6 +39,7 @@ Tick **force** to send it anyway. A preview never writes anything.
    npm run history -- fetch-lastfm
    ```
    If the room used other accounts over the years, add them: `--user account1,account2`. A CSV of scrobbles from an export site works too: `import-lastfm file.csv --user name`.
+   Since December 2026 Last.fm gives scrobbles (`user.getrecenttracks`) only to keys of Pro accounts. Without one, the weekly `refresh` notes it as a warning and goes on with everything else (the scrobbles already read stay in the history), and a CSV export keeps them coming. A refusal that trying again won't change (Pro only, a bad or suspended key) is asked once a run, and nothing is saved for it, so the lookups fill in once Last.fm answers again.
 4. **Uploads**: asks YouTube and SoundCloud what each upload is and whether it still exists (about 2,000 YouTube quota units per 100,000 uploads; if the quota runs out, run it again the next day):
    ```bash
    npm run history -- verify-uploads
