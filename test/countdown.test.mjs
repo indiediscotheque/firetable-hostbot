@@ -285,3 +285,31 @@ test("countdown rehearsal: a short countdown from below the list, on its own tim
   assert.equal(n.cd.plans.rehearsal.status, "done");
   assert.equal(n.cd.holds(), false);
 });
+
+test("countdown: never announced short; before the first ranking the room's most played songs stand in, a full list of them", async () => {
+  // a ranking with only 30 songs: nothing is published, and a short plan from before is taken back
+  const short = night({ rows: (rows) => rows.slice(0, 30) });
+  short.db.ref("countdownPlan/2026").set({ key: "2026", year: 2026, status: "planned", list: Array.from({ length: 40 }, (_, i) => ({ rank: i + 1, s: "x" + i })), reserves: [], start: MIDNIGHT - 7 * HOUR, midnight: MIDNIGHT, built: 0 });
+  short.db.ref("countdown/info").set({ key: "2026", size: 40, status: "planned" });
+  await short.make();
+  await short.cd.tick();
+  assert.equal(short.db.get("countdown/info"), null, "the 40-song announcement is taken back");
+  assert.equal(short.db.get("countdownPlan/2026"), null);
+  // no ranking at all: the room's most played songs, with the uploads they were last played from
+  const songs = {}, tracks = {};
+  for (let i = 1; i <= 150; i++) {
+    songs["g" + i] = { artist: "Artist " + i, title: "Song " + i, plays: 1000 - i, first_play_date: Date.UTC(2013, 0, 1) };
+    tracks["1v" + i] = { song: "g" + i, last_play_date: 5 };
+  }
+  const n = night({ rows: () => [] });
+  n.db.ref("countdownRank").set(null);
+  n.db.ref("globalSongs").set(songs);
+  n.db.ref("globalTracks").set(tracks);
+  await n.make();
+  await n.cd.tick();
+  const p = n.cd.plans["2026"];
+  assert.equal(p && p.size, 100, "a full hundred");
+  assert.equal(p.from, "room's most played songs");
+  assert.equal(n.db.get("countdown/info").size, 100);
+  assert.equal(p.list[0].s, "g1");
+});
