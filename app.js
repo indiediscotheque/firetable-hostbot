@@ -510,6 +510,7 @@ var beginSong = function(seq, listRef, key, track, songInfo) {
   repeats.played(songInfo); // passed over in everyone's lists for the next few hours
   lastfm.started(songInfo);
   cardRoom.started(songInfo); // a surprise, milestone or anniversary card may print during it (lib/card-room.js)
+  release.started(songInfo); // its album, label, catalog number, year and country (lib/release.js)
   // keep everything saved with the track, and remember SoundCloud artwork /
   // page URL learned just now
   var songBack = Object.assign({}, track, {
@@ -760,6 +761,7 @@ var startSong = function(noPrevPlay) {
                 sartist = channelName;
               }
               var thumbs = snippet.thumbnails || {};
+              release.hint("1" + data[nextSongkey].cid, snippet.description); // its YouTube Music text says its label and year (lib/release.js)
               beginSong(seq, listRef, nextSongkey, data[nextSongkey], {
                 type: data[nextSongkey].type,
                 cid: data[nextSongkey].cid,
@@ -1513,6 +1515,7 @@ var room = {
   get theme() { return theme; },
   get tagReview() { return tagReview; },
   get countdown() { return countdown; },
+  get release() { return release; },
   get startSeq() { return startSeq; },
   get skipNoticeFor() { return skipNoticeFor; },
   set skipNoticeFor(v) { skipNoticeFor = v; },
@@ -1605,6 +1608,7 @@ var markChatReady = function() {
   bus.start();
   moderation.start();
   countdown.start();
+  release.start();
 };
 
 var chatFeedRef = firebase.database().ref("chatFeed");
@@ -1638,23 +1642,17 @@ chatFeedRef.once("value").then(function(snap) {
   console.log("couldn't read the chat feed; commands won't work until a restart:", err);
 });
 
-// !plays: what the room's history knows about the song on the decks.
-var playsReply = function() {
-  if (!song || !song.cid) return talk("Nothing's playing.");
-  var t = song.track;
-  if (!t) {
-    return talk(song.playcount ? "Played " + song.playcount + " times before (Last.fm's count for these exact tags)." : "I don't have a history for this one yet.");
-  }
-  var when = function(ms) { return new Date(ms).toISOString().slice(0, 10); };
-  var msg = t.plays ? "Played " + t.plays + (t.plays == 1 ? " time" : " times") + " before" : t.work_plays ? "First play of this version" : "First time in the room";
-  if (t.work_plays > t.plays) msg += " (" + t.work_plays + " counting every version)";
-  if (t.plays && t.first_play_date) msg += ". First played " + when(t.first_play_date) + (t.first_play_dj ? " by " + t.first_play_dj : "");
-  if (t.plays && t.prev_play_date) msg += ", last " + when(t.prev_play_date) + (t.prev_play_dj ? " by " + t.prev_play_dj : "");
-  talk(msg + ".");
-};
+// !plays (lib/plays-reply.js)
+var playsReply = require("./lib/plays-reply").createPlaysReply({ song: function() { return song; }, talk: function(txt) { return talk(txt); } });
 
 // Tag questions the history couldn't settle, answered by mods in chat (lib/tag-review.js)
 var tagReview = require("./lib/tag-review").createTagReview({ db: function() { return firebase.database(); }, talk: function(txt) { return talk(txt); } });
+
+// Every song's release: album, label, catalog number, year, country (lib/release.js)
+var release = require("./lib/release").createRelease({
+  db: function() { return firebase.database(); }, now: serverNow, song: function() { return song; }, http: http, env: process.env,
+  youtubeSnippets: function(ids) { return youtubeSnippets(ids); }
+});
 
 // The year-end countdown (lib/countdown.js): the room's favourite songs, number one at midnight on New Year's Eve
 var countdown = require("./lib/countdown").createCountdown(room, {
