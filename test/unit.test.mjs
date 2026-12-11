@@ -1483,9 +1483,11 @@ test("commands: every one belongs to one group and is a function", () => {
 test("commands: !release says the song's original release; mods correct a field, which wins", async () => {
   const set = [];
   const info = { y: 2007, l: "Modular Recordings", ys: "mb", ls: "mb", alb: "In Ghost Colours", cc: "AU" };
-  const release = { trackOf: async () => "t1", read: async () => info, publish: () => set.push("published"), lookupAgain: async () => info };
+  let artist = null;
+  const release = { trackOf: async () => "t1", read: async () => info, artist: async () => artist, publish: () => set.push("published"), lookupAgain: async () => info,
+    correctCountry: async (name, cc, by) => { set.push("artist " + name + "=" + cc + " by " + by); artist = { cc: "AU", fix: { cc, by } }; } };
   const firebase = { database: () => ({ ref: (p) => ({ child: (c) => ({ set: async (v) => { set.push(p + "/" + c + "=" + v); info.fix = { ...(info.fix || {}), [c.split("/")[1]]: v }; } }) }) }) };
-  const room = fakeRoom([], { release, firebase, song: { type: 1, cid: "abc" } });
+  const room = fakeRoom([], { release, firebase, song: { type: 1, cid: "abc", artist: "Cut Copy" } });
   say(room, "u1", "!release");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(room.said.pop(), "🇦🇺 In Ghost Colours · Modular Recordings · 2007 (from MusicBrainz).");
@@ -1499,6 +1501,11 @@ test("commands: !release says the song's original release; mods correct a field,
   say(room, "mod", "!release year 1850");
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(room.said.pop(), "A year like 2008.");
+  // the country is the artist's: one flag for every song of theirs
+  say(room, "mod", "!release country gb");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(set.slice(2), ["artist Cut Copy=GB by mod", "published"], "saved with the artist, not the song");
+  assert.equal(room.said.pop(), "Saved: 🇬🇧 In Ghost Colours · Modular Recordings MODCD050 · 2007 (from MusicBrainz and a mod). The flag goes for every song by Cut Copy.");
 });
 
 test("commands: while the year-end countdown holds the decks, what it turns down doesn't run; !countdown goes to it", () => {

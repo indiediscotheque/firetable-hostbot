@@ -186,3 +186,76 @@ test("release: a correction saved while a song plays is on the stage at once, an
   assert.equal(rec.l, "Found", "looked up");
   assert.deepEqual(rec.fix, { y: 1999, l: "Saved Meanwhile" }, "both corrections kept, the one saved during the lookup too");
 });
+
+const artists = require("../lib/artist-country.js");
+
+test("release: an artist's key: the credited artist without their guests, as the site keys artist pages", () => {
+  assert.equal(artists.artistKey("Cut Copy"), "cut-copy");
+  assert.equal(artists.artistKey("CUT COPY feat. Someone"), "cut-copy", "a featured guest doesn't make another artist");
+  assert.equal(artists.artistKey("Cut Copy (ft. Someone)"), "cut-copy");
+  assert.equal(artists.artistKey("Röyksopp & Robyn"), "royksopp-and-robyn");
+  assert.equal(artists.artistKey("坂本龍一"), "坂本龍一", "another script keeps its letters");
+  assert.equal(artists.artistKey("a.b#c$"), "a-b-c", "nothing a database key can't hold");
+  assert.equal(artists.artistKey(""), "");
+  assert.equal(artists.countryOf({ cc: "AU", fix: { cc: "GB" } }), "GB", "a mod's correction wins");
+  assert.equal(artists.countryOf({ cc: "AU" }), "AU");
+  assert.equal(artists.countryOf(null), null);
+});
+
+test("release: the flag is the artist's: found once, the same on every song of theirs, a song's own country never over it", async () => {
+  const { db, song, r } = botRoom({ artistInfo: { "cut-copy": { a: "Cut Copy", cc: "AU", at: 1 } } });
+  r.state.src.all = async () => [{ src: "mb", y: 2008, label: "Modular", cc: "US" }];
+  await r.started(song);
+  assert.equal(db.get("tagUpdate/adamData/release").cc, "AU", "the artist's, not what this song's lookup said");
+  assert.equal(db.get("artistInfo/cut-copy/cc"), "AU", "the artist's stays");
+  assert.ok(!("cc" in db.get("releaseInfo/t1")), "and the song keeps none of its own");
+  // an artist without one gets the first found
+  const two = botRoom();
+  two.r.state.src.all = async () => [{ src: "mb", y: 2008, label: "Modular", cc: "AU" }];
+  await two.r.started(two.song);
+  assert.deepEqual(two.db.get("artistInfo/cut-copy"), { a: "Cut Copy", cc: "AU", at: Date.UTC(2026, 11, 10) });
+  assert.equal(two.db.get("tagUpdate/adamData/release").cc, "AU");
+  // a song from before artists had one: its country goes to its artist
+  const old = botRoom({ releaseInfo: { t1: { y: 2007, l: "Modular", cc: "AU", at: Date.UTC(2026, 11, 1) } } });
+  await old.r.started(old.song);
+  assert.equal(old.db.get("artistInfo/cut-copy/cc"), "AU");
+  assert.equal(old.db.get("tagUpdate/adamData/release").cc, "AU");
+});
+
+test("release: a mod's correction of an artist's country goes for all their songs, on the stage at once", async () => {
+  const { db, song, r } = botRoom({ artistInfo: { "cut-copy": { a: "Cut Copy", cc: "US", at: 1 } }, releaseInfo: { t1: { y: 2007, l: "Modular", at: Date.UTC(2026, 11, 1) } } });
+  await r.started(song);
+  assert.equal(db.get("tagUpdate/adamData/release").cc, "US");
+  await r.correctCountry("Cut Copy feat. Guest", "AU", "mod1");
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(db.get("artistInfo/cut-copy/fix").cc, "AU", "saved with the artist, whoever they featured");
+  assert.deepEqual(db.get("tagUpdate/adamData/release"), { y: 2007, l: "Modular", cc: "AU" }, "published as soon as it's saved");
+  assert.equal(release.shown({ y: 1999 }, await r.artist("cut copy")).cc, "AU", "and any other song of theirs has it");
+  await r.correctCountry("Cut Copy", null, "mod1");
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(db.get("tagUpdate/adamData/release").cc, "US", "cleared: back to what was found");
+});
+
+test("release: songs' countries move to their artists once: the most found, a mod's latest correction over it", async () => {
+  const db = fakeDb({
+    globalSongs: { s3: { artist: "Robyn" } },
+    globalTracks: { "1zz": { artist: "Lone Artist" } },
+    releaseInfo: {
+      s1: { a: "Cut Copy", cc: "AU", y: 2008 }, s2: { a: "Cut Copy", cc: "AU" }, s4: { a: "CUT COPY", cc: "US" },
+      s3: { fix: { cc: "SE", y: 2005, by: "mod1", at: 5 } },
+      s5: { a: "Robyn", cc: "NO", fix: { cc: "DK", by: "mod2", at: 2 } },
+      u1zz: { fix: { cc: "FR", by: "mod1", at: 3 } },
+      s6: { a: "Known", cc: "GB" }
+    },
+    artistInfo: { known: { a: "Known", cc: "IE", at: 1 } }
+  });
+  const ac = artists.createArtistCountry({ db: () => db, now: () => 100, log: () => {} });
+  assert.equal(await ac.migrate(), true);
+  assert.deepEqual(db.get("artistInfo/cut-copy"), { a: "Cut Copy", cc: "AU", at: 100 }, "the country most of their songs had");
+  assert.deepEqual(db.get("artistInfo/robyn"), { a: "Robyn", cc: "NO", at: 100, fix: { cc: "SE", by: "mod1", at: 5 } }, "the latest correction, from a song with no artist of its own");
+  assert.deepEqual(db.get("artistInfo/lone-artist"), { a: "Lone Artist", fix: { cc: "FR", by: "mod1", at: 3 } }, "an upload not linked yet");
+  assert.equal(db.get("artistInfo/known/cc"), "IE", "an artist's own stays");
+  assert.deepEqual(db.get("releaseInfo/s3/fix"), { y: 2005, by: "mod1", at: 5 }, "the song's correction keeps the rest");
+  assert.equal(db.get("releaseInfo/s5/fix"), null, "one that was only a country goes");
+  assert.equal(await ac.migrate(), false, "once");
+});
