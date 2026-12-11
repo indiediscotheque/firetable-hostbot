@@ -89,11 +89,8 @@ function spaceArtists(list, gap, keyOf) {
   return out;
 }
 
-/** "1.8 million", "240,000", "9,500" */
-function bigNumber(n) {
-  if (n >= 1e6) return (Math.round(n / 1e5) / 10) + " million";
-  return Math.round(n).toLocaleString("en-US");
-}
+// "1.8 million", "240,000", "9,500": as the bot writes it on the night (lib/countdown-lfm.js)
+var bigNumber = require("../../lib/countdown-lfm").bigNumber;
 
 /** Why a song is where it is, in a line anyone can read. */
 function whyOf(s) {
@@ -178,8 +175,9 @@ function candidates(scores, infoOf, max, min) {
  * @param {Array<Object>} list - candidates()
  * @param {function(Object): ?number} listenersOf - Last.fm listeners, or null when unknown
  * @param {number} size - how many to keep
- * @param {{perArtist?: number, gap?: number, capped?: Array<Object>}} [o] - songs an artist may have (PER_ARTIST),
- *   how far apart they must be (ARTIST_GAP), and a list that gets the songs the cap left out (for countdown.csv)
+ * @param {{perArtist?: number, gap?: number, capped?: Array<Object>, shown?: function(Object): boolean}} [o] - songs an artist may have (PER_ARTIST),
+ *   how far apart they must be (ARTIST_GAP), a list that gets the songs the cap left out (for countdown.csv), and
+ *   whether a song's number is shown (an estimate ranks but isn't shown: lfm-past.js)
  */
 function rank(list, listenersOf, size, o) {
   var cap = (o && o.perArtist) || PER_ARTIST;
@@ -193,7 +191,8 @@ function rank(list, listenersOf, size, o) {
   var scored = list.map(function(c) {
     var lfm = listenersOf(c);
     var world = place(lfm);
-    return Object.assign({}, c, { lfm: lfm > 0 ? lfm : 0, world: world, score: c.room * (1 - WORLD + 2 * WORLD * world) });
+    var shown = lfm > 0 && (!o || !o.shown || o.shown(c));
+    return Object.assign({}, c, { lfm: shown ? lfm : 0, world: world, score: c.room * (1 - WORLD + 2 * WORLD * world) });
   });
   scored.sort(function(a, b) { return b.score - a.score || b.djs - a.djs || a.y0 - b.y0; });
   var perArtist = new Map();

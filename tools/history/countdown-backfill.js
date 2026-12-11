@@ -12,8 +12,10 @@
 // first one counted down live. A year counted down live is never written over;
 // a backfilled one is worked out again each time this runs.
 //
-// What's different from a live year: Last.fm's listener counts are today's
-// (it has no others), and the first DJ isn't named (the live list leaves out
+// What's different from a live year: Last.fm's listener counts are as they
+// stood at that year's end, read from Last.fm's pages as the Wayback Machine
+// saved them, else estimated from today's and not shown (lfm-past.js, kept in
+// countdownLfm/<year>); and the first DJ isn't named (the live list leaves out
 // those who keep their names off public pages; this run doesn't read members).
 //
 //   npm run history -- countdown-backfill [--from 2016] [--to 2025] [--write]
@@ -22,6 +24,7 @@
 
 var countdown = require("./countdown");
 var plan = require("../../lib/countdown-plan");
+var lfmPast = require("./lfm-past");
 
 var FIRST_YEAR = 2016;
 var SIZE = 100;
@@ -62,7 +65,7 @@ function rowOf(r, rank, prev, ever) {
  * Work out every year that can be backfilled; with `write`, publish them.
  * @param {*} db - the history (store.open)
  * @param {Object} env - TZ, LASTFM_APIKEY, COUNTDOWN_PER_ARTIST, COUNTDOWN_ARTIST_GAP, and the bot's login
- * @param {{write?: boolean, client?: Object, from?: number, to?: number, now?: number, min?: Object, minSongs?: number}} opts
+ * @param {{write?: boolean, client?: Object, from?: number, to?: number, now?: number, min?: Object, minSongs?: number, fetch?: Function, wait?: Function}} opts
  * @param {function(string): void} log
  * @returns {Promise<Object<string, Array<Object>>>} year -> its list
  */
@@ -75,12 +78,17 @@ async function backfill(db, env, opts, log) {
   var years = yearsToDo(there, opts, now, tz);
   if (!years.length) { log("countdown backfill: no years to work out"); return /** @type {Object<string, Array<Object>>} */ ({}); }
   var plays = countdown.readPlays(db), info = countdown.songInfo(db);
+  // Last.fm as it stood at each year's end, not today (lfm-past.js): one run's lookups shared by the years
+  var lfmState = {};
+  var yearEnd = function(list, today, year) {
+    return lfmPast.yearEnd(db, { year: year, at: plan.midnightAfter(year, tz), list: list, now: today, client: c, state: lfmState, fetch: opts.fetch, wait: opts.wait, log: log });
+  };
   /** @type {Object<string, Array<Object>>} */
   var out = {};
   var prev = null, ever = {}, updates = {};
   for (var i = 0; i < years.length; i++) {
     var y = years[i];
-    var got = await countdown.rankAt(db, env, { now: plan.midnightAfter(y, tz), size: SIZE, plays: plays, info: info, min: opts.min }, log);
+    var got = await countdown.rankAt(db, env, { now: plan.midnightAfter(y, tz), size: SIZE, plays: plays, info: info, min: opts.min, yearEnd: yearEnd }, log);
     if (got.ranked.length < (opts.minSongs || MIN_SONGS)) { log("countdown backfill: " + y + ": only " + got.ranked.length + " songs qualify, left out"); continue; }
     var rows = got.ranked.map(function(r, k) { return rowOf(r, k + 1, prev, ever); });
     out[y] = rows;
