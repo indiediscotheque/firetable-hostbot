@@ -1831,6 +1831,12 @@ test("Last.fm at a past year's end: read from its pages as the Wayback Machine s
     await past.yearEnd(db, { year: 2018, at: Date.UTC(2019, 0, 1), list: fresh, now: () => 1000, client: { get: async () => null, update: async (u) => sent2.push(u) },
       state: { max: 0 }, fetch: fetchStub, wait: async () => {}, log: () => {} });
     assert.equal(sent2.length, 0, "nothing saved when nothing could be looked up");
+    // and its time limit: archive.org can be slow, and the run must still finish (and publish) in time
+    const sent3 = [], before = asked.length;
+    await past.yearEnd(db, { year: 2019, at: Date.UTC(2020, 0, 1), list: fresh, now: () => 1000, client: { get: async () => null, update: async (u) => sent3.push(u) },
+      state: { maxMs: -1 }, fetch: fetchStub, wait: async () => {}, log: () => {} });
+    assert.equal(asked.length, before, "past the run's minutes: nothing more asked");
+    assert.equal(sent3.length, 0);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });
