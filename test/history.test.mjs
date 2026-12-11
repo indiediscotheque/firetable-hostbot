@@ -1744,7 +1744,9 @@ test("countdown backfill: each earlier year as the history stood then, moving ye
       get: async (p, q) => (p === "countdown/years" && q ? { 2024: true } : p === "countdown/years/2024/about" ? null : null),
       update: async (u) => sent.push(u)
     };
-    const out = await backfill.backfill(db, { TZ: "UTC" }, { write: true, client, now: Date.UTC(2026, 11, 20), min: { djs: 1, years: 1 }, minSongs: 1 }, () => {});
+    // (the Wayback Machine, stood in for: no saved pages)
+    const noPages = { fetch: async () => ({ ok: true, status: 200, text: async () => "[]" }), wait: async () => {} };
+    const out = await backfill.backfill(db, { TZ: "UTC" }, { write: true, client, now: Date.UTC(2026, 11, 20), min: { djs: 1, years: 1 }, minSongs: 1, ...noPages }, () => {});
     const years = Object.keys(out).map(Number);
     assert.ok(years.length >= 2, "the fixture's years: " + years);
     assert.ok(years.every((y) => y >= 2016 && y < 2024), "from 2016, and only before the first live year");
@@ -1761,6 +1763,76 @@ test("countdown backfill: each earlier year as the history stood then, moving ye
     assert.deepEqual(early, [2016, 2017]);
     db.close();
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Last.fm at a past year's end: read from its pages as the Wayback Machine saved them, else estimated (ranked by, never shown); kept, and never asked again", async () => {
+  const past = require("../tools/history/lfm-past.js");
+  const store = require("../tools/history/store.js");
+  // the pages, as Last.fm wrote them: 2015 on, 2020 on, and before
+  assert.equal(past.listenersIn('<h4 class="header-metadata-title">Listeners</h4>\n<p class="header-metadata-display"><abbr class="intabbr js-abbreviated-counter" title="123,456">123K</abbr></p>'), 123456);
+  assert.equal(past.listenersIn('<h4 class="header-metadata-tnew-title">Listeners</h4><div class="header-metadata-tnew-display"><p><abbr class="intabbr js-abbreviated-counter" title="1,234,567">1.2M</abbr></p></div>'), 1234567);
+  assert.equal(past.listenersIn('<li class="listeners"><b>45,678</b> listeners</li>'), 45678);
+  assert.equal(past.listenersIn("<h4>Listeners</h4><p>2.5M</p>"), 2500000);
+  assert.equal(past.listenersIn("no such track"), null);
+  assert.equal(past.pageUrl("Cut Copy", "Lights & Music"), "www.last.fm/music/Cut+Copy/_/Lights+%26+Music");
+  const D = 86400000, at = Date.UTC(2017, 0, 1);
+  assert.equal(past.atMoment([{ ms: at - 10 * D, n: 1000 }, { ms: at + 10 * D, n: 2000 }], at), 1500, "the copies either side, in proportion");
+  assert.equal(past.atMoment([{ ms: at - 30 * D, n: 900 }], at), 900, "one copy alone, close enough");
+  assert.equal(past.atMoment([{ ms: at - 400 * D, n: 900 }], at), null, "too far off");
+  assert.equal(past.lifeShare(2012, 2016, 2026), 5 / 15);
+
+  const dir = mkdtempSync(join(tmpdir(), "lfmpast-"));
+  const db = store.open(dir);
+  try {
+    // six songs: four with pages saved around Dec 31 2016 (their numbers then a fifth of today's), one with
+    // none, and one already kept (the bot's, or an earlier run's)
+    const list = [1, 2, 3, 4, 5, 6].map((i) => ({ s: "s" + i, a: "Band " + i, t: "Song " + i, lead: "Band " + i, base: "Song " + i, y0: 2014 }));
+    const today = (c) => ({ s1: 10000, s2: 20000, s3: 30000, s4: 40000, s5: 50000, s6: 60000 })[c.s];
+    const page = (n) => '<h4 class="header-metadata-title">Listeners</h4><abbr class="intabbr js-abbreviated-counter" title="' + n.toLocaleString("en-US") + '">x</abbr>';
+    const asked = [];
+    const fetchStub = async (url) => {
+      asked.push(url);
+      const u = new URL(url);
+      if (u.pathname === "/cdx/search/cdx") {
+        const i = Number(/Band\+(\d)/.exec(u.searchParams.get("url"))[1]);
+        if (i === 5) return { ok: true, status: 200, text: async () => "" };
+        return { ok: true, status: 200, text: async () => JSON.stringify([["timestamp", "original"], ["20161222000000", "https://www.last.fm/music/Band+" + i + "/_/Song+" + i], ["20170111000000", "https://www.last.fm/music/Band+" + i + "/_/Song+" + i]]) };
+      }
+      const i = Number(/Band\+(\d)/.exec(url)[1]), before = /2016122/.test(url);
+      return { ok: true, status: 200, text: async () => page(i * (before ? 1900 : 2100)) };
+    };
+    const saved = { s6: { n: 7777, how: "dec31", at: 1, a: "Band 6", t: "Song 6" } };
+    const sent = [];
+    const client = { get: async (p) => (p === "countdownLfm/2016" ? saved : null), update: async (u) => sent.push(u) };
+    const logs = [];
+    const fn = await past.yearEnd(db, { year: 2016, at, list, now: today, client, fetch: fetchStub, wait: async () => {}, log: (m) => logs.push(m) });
+    assert.equal(fn(list[0]), 2000, "between the copies either side");
+    assert.equal(fn(list[3]), 8000);
+    assert.equal(fn(list[5]), 7777, "kept: never asked again");
+    assert.ok(!asked.some((u) => /Band\+6/.test(u)));
+    // no page: today's 50,000 scaled back by its life then (3 of 13 years), corrected by the archived songs' (x0.87)
+    const est = fn(list[4]);
+    assert.ok(est > 9000 && est < 11000, "estimated near a fifth of today's, as the archived ones were: " + est);
+    assert.equal(fn.shown(list[0]), true);
+    assert.equal(fn.shown(list[4]), false, "an estimate ranks, but no number is shown");
+    assert.deepEqual(Object.keys(sent[0]).sort(), ["countdownLfm/2016/s1", "countdownLfm/2016/s2", "countdownLfm/2016/s3", "countdownLfm/2016/s4", "countdownLfm/2016/s5"]);
+    assert.equal(sent[0]["countdownLfm/2016/s1"].how, "archived");
+    assert.equal(sent[0]["countdownLfm/2016/s5"].how, "estimated");
+    assert.ok(/4 from saved pages, 1 estimated, 1 kept/.test(logs[0]), logs[0]);
+    // the same pages again (another year): from the history's lookups, not asked again
+    const n = asked.length;
+    await past.yearEnd(db, { year: 2016, at, list: list.slice(0, 2), now: today, fetch: fetchStub, wait: async () => {}, log: () => {} });
+    assert.equal(asked.length, n, "kept in the history's lookups");
+    // the run's limit: what's left isn't saved, so the next run asks for it
+    const sent2 = [];
+    const fresh = [7, 8].map((i) => ({ s: "n" + i, a: "Band " + i, t: "Song " + i, lead: "Band " + i, base: "Song " + i, y0: 2014 }));
+    await past.yearEnd(db, { year: 2018, at: Date.UTC(2019, 0, 1), list: fresh, now: () => 1000, client: { get: async () => null, update: async (u) => sent2.push(u) },
+      state: { max: 0 }, fetch: fetchStub, wait: async () => {}, log: () => {} });
+    assert.equal(sent2.length, 0, "nothing saved when nothing could be looked up");
+  } finally {
+    db.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

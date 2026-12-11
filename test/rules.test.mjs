@@ -496,6 +496,9 @@ await expect("DENIED", "a member reads the release lookups' cache", eve.ref("rel
 await expect("ALLOWED", "bot saves the countdown's ranking", db("bot").ref("countdownRank").set({ at: 1, year: 2026, rows: [{ s: "s1", a: "A", t: "B" }] }));
 await expect("DENIED", "a member reads the countdown's ranking", eve.ref("countdownRank").once("value"));
 await expect("DENIED", "a visitor reads the countdown's ranking", visitor.ref("countdownRank").once("value"));
+await expect("ALLOWED", "bot keeps each year's Last.fm listeners", db("bot").ref("countdownLfm/2026/s1").set({ n: 1200, how: "dec31", at: 1, a: "A", t: "B" }));
+await expect("DENIED", "a member reads the year-end Last.fm listeners", eve.ref("countdownLfm").once("value"));
+await expect("DENIED", "a member writes a year-end Last.fm listener count", eve.ref("countdownLfm/2026/s1").set({ n: 1 }));
 await expect("ALLOWED", "bot saves the countdown's plan", db("bot").ref("countdownPlan/2026").set({ key: "2026", list: [{ rank: 1, s: "s1" }], pos: 0 }));
 await expect("DENIED", "a member reads the countdown's plan", eve.ref("countdownPlan/2026").once("value"));
 await expect("DENIED", "a member changes the countdown's plan", eve.ref("countdownPlan/2026/pos").set(99));

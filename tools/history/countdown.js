@@ -129,7 +129,8 @@ function rowOf(c) {
  * for countdown-backfill.js, or today's).
  * @param {*} db
  * @param {Object} env - LASTFM_APIKEY, TZ, COUNTDOWN_PER_ARTIST, COUNTDOWN_ARTIST_GAP
- * @param {{now: number, size?: number, min?: {djs: number, years: number}, plays?: Array<Object>, info?: Function}} o
+ * @param {{now: number, size?: number, min?: {djs: number, years: number}, plays?: Array<Object>, info?: Function,
+ *   yearEnd?: function(Array<Object>, Function, number): Promise<Function>}} o - yearEnd: Last.fm as it stood then
  * @param {function(string): void} log
  */
 async function rankAt(db, env, o, log) {
@@ -138,13 +139,16 @@ async function rankAt(db, env, o, log) {
   var plays = (o.plays || readPlays(db)).filter(function(p) { return p.at < o.now; });
   var scores = score.roomScores(plays, { year: year, now: o.now, tz: tz });
   var list = score.candidates(scores, o.info || songInfo(db), CANDIDATES, o.min);
+  /** @type {any} */
   var listeners = await fetchListeners(db, env.LASTFM_APIKEY, list, log);
+  // a year gone by: Last.fm as it stood at that year's end, not today (lfm-past.js, from countdown-backfill.js)
+  if (o.yearEnd) listeners = await o.yearEnd(list, listeners, year);
   // an artist's songs in the list: COUNTDOWN_PER_ARTIST, else 3
   var perArtist = Math.max(1, Math.min(10, Number(env.COUNTDOWN_PER_ARTIST) || score.PER_ARTIST));
   // and how many places apart they must be: COUNTDOWN_ARTIST_GAP, else 5
   var gap = Math.max(1, Math.min(20, Number(env.COUNTDOWN_ARTIST_GAP) || score.ARTIST_GAP));
   var capped = [];
-  var ranked = score.rank(list, listeners, o.size || SIZE, { perArtist: perArtist, gap: gap, capped: capped });
+  var ranked = score.rank(list, listeners, o.size || SIZE, { perArtist: perArtist, gap: gap, capped: capped, shown: listeners.shown });
   return { ranked: ranked, capped: capped, perArtist: perArtist, gap: gap, scores: scores, year: year, tz: tz };
 }
 

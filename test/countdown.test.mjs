@@ -57,6 +57,44 @@ test("countdown clock: midnight in the room's zone, a start rounded up, cuts sha
   assert.equal(settings({ TZ: "Europe/Berlin", COUNTDOWN_SIZE: "40" }).size, 40);
 });
 
+test("countdown: Last.fm's listeners on New Year's Eve are kept for good, and go on the night's songs (and any already revealed)", async () => {
+  const lfm = require("../lib/countdown-lfm.js");
+  const tz = "America/Detroit";
+  const eve = Date.UTC(2026, 11, 31, 17); // noon on New Year's Eve in Detroit
+  const p = { key: "2026", year: 2026, tz, size: 3, pos: 1, status: "live",
+    list: [{ rank: 1, s: "s1", a: "Band One", t: "Song (Official Video)", why: "Played by 30 DJs over 9 years · 1.1 million listeners on Last.fm" },
+      { rank: 2, s: "s2", a: "Band Two", t: "Two", why: "Played by 20 DJs over 5 years" },
+      { rank: 3, s: "s3", a: "Band Three", t: "Three", why: "Played by 10 DJs over 4 years · 9,500 listeners on Last.fm" }],
+    reserves: [{ s: "r1", a: "Spare", t: "Song", why: "x" }] };
+  assert.equal(lfm.dueOn(p, eve), true);
+  assert.equal(lfm.dueOn(p, Date.UTC(2026, 11, 30, 17)), false, "not the day before");
+  assert.equal(lfm.dueOn(p, Date.UTC(2027, 0, 2, 17)), true, "the bot was down: up to January 3");
+  assert.equal(lfm.dueOn({ ...p, rehearsal: true }, eve), false, "never a rehearsal");
+  assert.equal(lfm.withListeners("Played by 3 DJs · 9,500 listeners on Last.fm", 1234567), "Played by 3 DJs · 1.2 million listeners on Last.fm");
+  const db = fakeDb({});
+  const asked = [];
+  const http = async (url) => {
+    const u = new URL(url);
+    asked.push(u.searchParams.get("artist") + " - " + u.searchParams.get("track"));
+    const n = { "Band One": 1234567, "Band Three": 10200, Spare: 50 }[u.searchParams.get("artist")];
+    return { status: 200, json: n ? { track: { listeners: String(n) } } : { error: 6 } };
+  };
+  const y = lfm.createYearEndListeners({ db: () => db, now: () => eve, apiKey: "k", http, log: () => {} });
+  assert.equal(await y.maybe(p), true);
+  assert.ok(asked.includes("Band One - Song"), "the lead artist and the title without its dressing: " + asked.join(", "));
+  assert.deepEqual(db.get("countdownLfm/2026/s1"), { n: 1234567, how: "dec31", at: eve, a: "Band One", t: "Song (Official Video)" });
+  assert.equal(db.get("countdownLfm/2026/s2"), null, "no answer: nothing kept, the ranking's number stays");
+  assert.equal(db.get("countdownLfm/2026/r1").n, 50, "the reserves too");
+  assert.equal(p.list[0].lfm, 1234567);
+  assert.equal(p.list[0].why, "Played by 30 DJs over 9 years · 1.2 million listeners on Last.fm");
+  assert.equal(p.list[1].why, "Played by 20 DJs over 5 years");
+  assert.equal(db.get("countdown/years/2026/3/lfm"), 10200, "number 3 had played already: its public row too");
+  assert.equal(db.get("countdown/years/2026/3/why"), "Played by 10 DJs over 4 years · 10,200 listeners on Last.fm");
+  assert.equal(db.get("countdown/years/2026/1"), null, "not one still to come");
+  assert.ok(p.lfmAt);
+  assert.equal(await y.maybe(p), false, "once a year");
+});
+
 test("countdown plan: an artist's songs stay 5 places apart, also when a song drops out", () => {
   const items = ["A", "B", "A", "C", "D", "E", "F", "A", "G", "H", "I"].map((a, i) => ({ s: "s" + i, a: a === "A" ? (i ? "The Band feat. Y" : "The Band") : a }));
   const out = plan.spaceArtists(items).map((x) => x.s);
