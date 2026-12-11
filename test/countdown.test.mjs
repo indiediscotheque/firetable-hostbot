@@ -45,7 +45,15 @@ test("countdown clock: midnight in the room's zone, a start rounded up, cuts sha
   assert.equal(plan.beforeStart(300, MIDNIGHT - 100 * 1000, MIDNIGHT, 2), 98);
   assert.equal(plan.beforeStart(300, MIDNIGHT - 30 * 1000, MIDNIGHT, 2), null);
   assert.deepEqual(plan.parseClock("11:45 pm"), { h: 23, m: 45 });
-  assert.equal(settings({}).tz, "America/Chicago");
+  // number one at midnight Eastern: COUNTDOWN_TZ, else TZ, else America/Detroit (a name the clock doesn't know is passed over)
+  assert.equal(settings({}).tz, "America/Detroit");
+  assert.equal(settings({ TZ: "America/Detroit" }).tz, "America/Detroit");
+  assert.equal(settings({ COUNTDOWN_TZ: "America/New_York", TZ: "America/Chicago" }).tz, "America/New_York");
+  assert.equal(settings({ COUNTDOWN_TZ: "Not/AZone" }).tz, "America/Detroit");
+  assert.equal(new Date(plan.midnightAfter(2026, settings({}).tz)).toISOString(), "2027-01-01T05:00:00.000Z", "midnight Eastern");
+  assert.equal(words.zoneName("America/Detroit"), "Eastern time");
+  assert.equal(words.zoneName("America/Chicago"), "Central time");
+  assert.equal(words.zoneName("Europe/Berlin"), "Berlin time");
   assert.equal(settings({ TZ: "Europe/Berlin", COUNTDOWN_SIZE: "40" }).size, 40);
 });
 

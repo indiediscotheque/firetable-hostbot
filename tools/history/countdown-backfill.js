@@ -69,7 +69,7 @@ function rowOf(r, rank, prev, ever) {
 async function backfill(db, env, opts, log) {
   opts = opts || {};
   var now = opts.now || Date.now();
-  var tz = env.TZ || "UTC";
+  var tz = plan.zoneOf(env); // the countdown's own (COUNTDOWN_TZ, TZ, else America/Detroit): each year's list as at its midnight
   var c = opts.client || (opts.write ? require("./firebase").client(env) : null);
   var there = c ? await yearsThere(c) : {};
   var years = yearsToDo(there, opts, now, tz);

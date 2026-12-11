@@ -133,7 +133,7 @@ function rowOf(c) {
  * @param {function(string): void} log
  */
 async function rankAt(db, env, o, log) {
-  var tz = env.TZ || "UTC";
+  var tz = require("../../lib/countdown-plan").zoneOf(env); // the countdown's own (COUNTDOWN_TZ, TZ, else America/Detroit)
   var year = score.yearOf(tz)(o.now - 1);
   var plays = (o.plays || readPlays(db)).filter(function(p) { return p.at < o.now; });
   var scores = score.roomScores(plays, { year: year, now: o.now, tz: tz });
