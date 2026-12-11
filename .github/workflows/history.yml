@@ -92,8 +92,9 @@ jobs:
       SOUNDCLOUD_KEY: ${{ secrets.SOUNDCLOUD_KEY }}
       DISCOGS_TOKEN: ${{ secrets.DISCOGS_TOKEN }}
       # the room's time zone, for "usually plays Friday nights" on DJ pages
-      # (repository variable TZ, e.g. America/Chicago; the same as the bot's .env)
-      TZ: ${{ vars.TZ || 'UTC' }}
+      # (repository variable TZ, e.g. America/Detroit; the same as the bot's .env. The countdown's
+      # ranking falls back to America/Detroit, as the bot's countdown does: lib/countdown-plan.js zoneOf)
+      TZ: ${{ vars.TZ || 'America/Detroit' }}
     steps:
       - uses: actions/checkout@v7
         with:
