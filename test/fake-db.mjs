@@ -30,6 +30,7 @@ export function fakeDb(data) {
     (q.start === undefined || v[q.child] >= q.start) && (q.end === undefined || v[q.child] <= q.end));
   const query = (p, q = {}) => ({
     orderByChild: (c) => query(p, { ...q, child: c }),
+    orderByKey: () => query(p, { ...q, byKey: true }),
     startAt: (v) => query(p, { ...q, start: v }),
     endAt: (v) => query(p, { ...q, end: v }),
     equalTo: (v) => query(p, { ...q, start: v, end: v }),
@@ -38,6 +39,13 @@ export function fakeDb(data) {
     once: async () => {
       reads.push(p);
       const val = get(p);
+      if (q.byKey) {
+        let list = Object.entries(val || {}).filter(([k]) => (q.start === undefined || k >= q.start) && (q.end === undefined || k <= q.end)).sort((a, b) => (a[0] < b[0] ? -1 : 1));
+        if (q.last) list = list.slice(-q.last);
+        if (q.first) list = list.slice(0, q.first);
+        fetched.push({ p, n: list.length });
+        return snapOf(parts(p).pop(), list, true);
+      }
       if (!q.child) return snapOf(parts(p).pop(), val);
       let list = Object.entries(val || {}).filter(([, v]) => matches(q, v))
         .sort((a, b) => (a[1][q.child] < b[1][q.child] ? -1 : a[1][q.child] > b[1][q.child] ? 1 : 0));
