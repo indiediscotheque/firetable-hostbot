@@ -16,6 +16,7 @@ var archive = require("./archive");
 var library = require("./library");
 var countdown = require("./countdown");
 var countdownBackfill = require("./countdown-backfill");
+var waybackLfm = require("./wayback-lfm");
 var tags = require("../../lib/tags");
 
 var ROOT = path.join(__dirname, "..", "..");
@@ -74,6 +75,10 @@ using it
   countdown-backfill [--from 2016] [--to 2025] [--write]   the year-end countdown's lists for the years
         before it was counted down live, each as the history stood on its December 31 (the weekly run
         does this once by itself); a year counted down live is never written over
+  wayback-lfm [--from 2016] [--to 2025] [--minutes 600] [--write]   the backfilled years' Last.fm listeners
+        at each year's end, from Last.fm's pages as the Wayback Machine saved them; run it from a computer
+        archive.org answers (it refuses GitHub's runners), with the bot's .env. Saves only what it finds
+        (countdownLfm); the next countdown backfill ranks by and shows them
   refresh [--publish]                 fetch-firebase + fetch-lastfm + verify-uploads + reconcile + report (+ publish --write)
 
 options
@@ -239,6 +244,9 @@ async function main() {
       break;
     case "countdown-backfill":
       await countdownBackfill.backfill(db, env, { write: !!args.write, from: args.from, to: args.to }, log);
+      break;
+    case "wayback-lfm":
+      await waybackLfm.gather(db, env, { write: !!args.write, from: args.from, to: args.to, minutes: args.minutes }, log);
       break;
     case "library":
       await pages(db, env, { dir: dir, write: !!args.write, fetchYears: !args.noYears });

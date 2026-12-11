@@ -1856,6 +1856,53 @@ test("Last.fm at a past year's end: read from its pages as the Wayback Machine s
   }
 });
 
+test("wayback-lfm: the backfilled years' songs looked up from another computer; only what's found is saved, an estimate looked up again, a live year left alone", async () => {
+  const wayback = require("../tools/history/wayback-lfm.js");
+  const store = require("../tools/history/store.js");
+  const dir = mkdtempSync(join(tmpdir(), "wayback-"));
+  const db = store.open(dir);
+  try {
+    assert.deepEqual(wayback.candidateOf({ s: "k", a: "Phoenix", t: "Lisztomania (Alex Metric Remix)" }).lead, "Phoenix");
+    const years = {
+      2016: { about: { backfilled: true }, 1: { s: "s1", a: "Band 1", t: "Song 1" }, 2: { s: "s2", a: "Band 2", t: "Song 2" }, 3: { s: "s3", a: "Band 3", t: "Song 3" } },
+      2024: { about: {}, 1: { s: "s9", a: "Band 9", t: "Song 9" } } // counted down live: the bot's own numbers
+    };
+    const saved = { "countdownLfm/2016": { s2: { n: 5, how: "estimated" }, s3: { n: 4321, how: "archived" } } };
+    const sent = [];
+    const client = {
+      get: async (p, q) => (p === "countdown/years" && q ? { 2016: true, 2024: true } : p.startsWith("countdownLfm/") ? saved[p] || null
+        : /^countdown\/years\/\d{4}\/about$/.test(p) ? years[p.split("/")[2]].about : years[p.split("/")[2]]),
+      update: async (u) => sent.push(u)
+    };
+    const asked = [];
+    const page = (n) => '<h4 class="header-metadata-title">Listeners</h4><abbr title="' + n.toLocaleString("en-US") + '">x</abbr>';
+    const fetchStub = async (url) => {
+      asked.push(url);
+      const u = new URL(url);
+      if (u.pathname === "/cdx/search/cdx") {
+        const i = Number(/Band\+(\d)/.exec(u.searchParams.get("url"))[1]);
+        if (i === 1) return { ok: true, status: 200, text: async () => "" }; // never saved
+        return { ok: true, status: 200, text: async () => JSON.stringify([["timestamp", "original"], ["20161230000000", "https://www.last.fm/music/Band+" + i + "/_/Song+" + i]]) };
+      }
+      return { ok: true, status: 200, text: async () => page(2468) };
+    };
+    const logs = [];
+    const dry = await wayback.gather(db, {}, { client, fetch: fetchStub, wait: async () => {} }, (m) => logs.push(m));
+    assert.deepEqual(dry.years, [2016], "backfilled years only");
+    assert.equal(sent.length, 0, "without --write nothing is saved");
+    assert.equal(dry.found, 1);
+    assert.ok(!asked.some((u) => /Band\+3|Band\+9/.test(u)), "a kept number isn't asked again, and a live year isn't looked up");
+    const done = await wayback.gather(db, {}, { client, write: true, fetch: fetchStub, wait: async () => {} }, () => {});
+    assert.equal(done.found, 1);
+    assert.deepEqual(Object.keys(sent[0]), ["countdownLfm/2016/s2"], "the estimate replaced by what was found; nothing for a song with no page");
+    assert.equal(sent[0]["countdownLfm/2016/s2"].n, 2468);
+    assert.equal(sent[0]["countdownLfm/2016/s2"].how, "archived");
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("Last.fm refusing a method for good (Pro only) is asked once, kept from the cache and leaves the rest of the run alone", async () => {
   const lastfm = require("../tools/history/lastfm.js");
   const realFetch = globalThis.fetch;
