@@ -259,3 +259,41 @@ test("release: songs' countries move to their artists once: the most found, a mo
   assert.equal(db.get("releaseInfo/s5/fix"), null, "one that was only a country goes");
   assert.equal(await ac.migrate(), false, "once");
 });
+
+const { adopt, sweep } = require("../lib/release-adopt.js");
+
+test("release: a new upload's release, saved before the history linked it, moves to its track", async () => {
+  // the bot plays it, the history links it a moment later: the stage had it, the site's sheet read the track's and found nothing
+  const { db, song, r } = botRoom({
+    globalTracks: { "1abc": { song: "t1" } },
+    releaseInfo: { u1abc: { a: "Cut Copy", t: "Hearts On Fire", y: 2007, l: "Modular", at: Date.UTC(2026, 11, 1), fix: { cat: "MODCD050", by: "mod1", at: 1 } } }
+  });
+  let asked = 0;
+  r.state.src.all = async () => { asked++; return []; };
+  await r.started(song);
+  assert.deepEqual(db.get("releaseInfo/t1"), { a: "Cut Copy", t: "Hearts On Fire", y: 2007, l: "Modular", at: Date.UTC(2026, 11, 1), fix: { cat: "MODCD050", by: "mod1", at: 1 } }, "moved, a mod's correction with it");
+  assert.equal(db.get("releaseInfo/u1abc"), null, "and gone from the upload's key");
+  assert.equal(asked, 0, "not looked up again");
+  assert.deepEqual(db.get("tagUpdate/adamData/release"), { y: 2007, l: "Modular", cat: "MODCD050" });
+});
+
+test("release: a track's own record wins over its upload's; the library's look moves every upload linked since", async () => {
+  const db = fakeDb({
+    globalTracks: { "1aaa": { song: "s1" }, "1bbb": { song: "s2" }, "1ccc": {}, "1ddd": { song: "s4" } },
+    releaseInfo: {
+      u1aaa: { y: 2001, l: "Old", at: 1 },
+      u1bbb: { y: 2002, l: "Upload's", at: 1, fix: { alb: "Fixed", cat: "X1" } },
+      s2: { y: 2003, l: "Track's", at: 2, fix: { cat: "Y1" } },
+      u1ccc: { y: 2004, at: 1 },
+      u1ddd: { y: 2005, at: 1 },
+      s4: { fix: { l: "Mod's", by: "m", at: 3 } }
+    }
+  });
+  assert.equal(await sweep(db), 3);
+  assert.deepEqual(db.get("releaseInfo/s1"), { y: 2001, l: "Old", at: 1 });
+  assert.deepEqual(db.get("releaseInfo/s2"), { y: 2003, l: "Track's", at: 2, fix: { alb: "Fixed", cat: "Y1" } }, "the track's lookup stays; the upload's corrections join, the track's winning");
+  assert.deepEqual(db.get("releaseInfo/s4"), { y: 2005, at: 1, fix: { l: "Mod's", by: "m", at: 3 } }, "a correction made on the track after the link stays over the lookup moved in");
+  assert.deepEqual(db.get("releaseInfo/u1ccc"), { y: 2004, at: 1 }, "an upload not linked yet keeps its own");
+  assert.equal(db.get("releaseInfo/u1aaa") || db.get("releaseInfo/u1bbb") || db.get("releaseInfo/u1ddd"), null);
+  assert.equal(await adopt(db, "1ccc", "u1ccc"), false, "nothing to move while it isn't linked");
+});
