@@ -17,7 +17,9 @@
 //      Ranked by, never shown (why each song is there says no number)
 // Only the year's best CANDIDATES_ASKED by the room's own score are looked up
 // (the rest can't reach the list on Last.fm's nudge alone, up to 20%), each a
-// polite second apart, at most MAX_REQUESTS a run; songs left for later aren't
+// polite second apart, at most MAX_REQUESTS a run and MAX_MINUTES (archive.org
+// can be slow: a run must finish, and publish, inside the job's time limit);
+// each year's numbers are saved as it's done, and songs left for later aren't
 // saved, so the next run asks for them.
 "use strict";
 
@@ -26,6 +28,7 @@ var WINDOW_DAYS = 120;           // one copy alone counts this close to Dec 31
 var SPAN_DAYS = 3 * 365;         // two copies around it at most this far either side
 var CANDIDATES_ASKED = 200;
 var MAX_REQUESTS = 3000;
+var MAX_MINUTES = 90;            // a run's lookups stop here, whatever's left (the job has its own time limit)
 var DELAY_MS = 1000;
 var DAY = 86400000;
 
@@ -109,7 +112,7 @@ function keep(db, kind, query, value) {
 
 /** One polite request (a second apart; a refusal or an outage is tried again, then given up on: null). */
 async function ask(c, url) {
-  if (c.requests >= c.max) { c.over = true; return null; }
+  if (c.requests >= c.max || Date.now() - c.started > c.maxMs) { c.over = true; return null; }
   for (var attempt = 0; attempt < 3; attempt++) {
     c.requests++;
     await c.wait(DELAY_MS * (attempt ? 5 * attempt : 1));
@@ -155,11 +158,15 @@ async function archivedAt(c, cand, at) {
   var near = copies.map(function(x) { return Object.assign({ ms: tsMs(x.ts) }, x); }).filter(function(x) { return Math.abs(x.ms - at) <= SPAN_DAYS * DAY; });
   var before = near.filter(function(x) { return x.ms <= at; }).sort(function(x, y) { return y.ms - x.ms; }).slice(0, 2);
   var after = near.filter(function(x) { return x.ms > at; }).sort(function(x, y) { return x.ms - y.ms; }).slice(0, 2);
+  // each side: its nearest copy, the next only when that one can't be read
   var read = [];
-  for (var x of before.concat(after)) {
-    var n = await copyListeners(c, x);
-    if (n == null && c.over) return null;
-    read.push({ ms: x.ms, n: n });
+  for (var side of [before, after]) {
+    for (var x of side) {
+      var n = await copyListeners(c, x);
+      if (n == null && c.over) return null;
+      read.push({ ms: x.ms, n: n });
+      if (n > 0) break;
+    }
   }
   var n0 = atMoment(read, at);
   return n0 ? { n: n0 } : { none: true };
@@ -186,6 +193,8 @@ async function yearEnd(db, o) {
   Object.assign(c, { db: db, fetch: o.fetch || c.fetch || fetch, wait: o.wait || c.wait || function(ms) { return new Promise(function(r) { setTimeout(r, ms); }); } });
   c.requests = c.requests || 0;
   c.max = c.max != null ? c.max : MAX_REQUESTS;
+  c.started = c.started || Date.now();
+  c.maxMs = c.maxMs != null ? c.maxMs : MAX_MINUTES * 60000;
   var saved = o.client ? (await o.client.get("countdownLfm/" + o.year)) || {} : {};
   var nowYear = new Date().getUTCFullYear();
   var got = new Map(), updates = {}, asked = 0;
