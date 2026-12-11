@@ -91,6 +91,17 @@ export function fakeDb(data) {
   };
   let pushes = 0;
   const ref = (p = "") => Object.assign(query(p), {
+    child: (c) => ref((p ? p + "/" : "") + c),
+    off: (event, cb) => { for (let i = listeners.length - 1; i >= 0; i--) if (listeners[i].p === p && (!cb || listeners[i].cb === cb)) listeners.splice(i, 1); },
+    // run once on what's there: undefined leaves it (not committed)
+    transaction: async (fn) => {
+      const next = fn(get(p) === null ? null : JSON.parse(JSON.stringify(get(p))));
+      if (next === undefined) return { committed: false, snapshot: snapOf(parts(p).pop(), get(p)) };
+      writes.push(p);
+      put(p, next);
+      notify();
+      return { committed: true, snapshot: snapOf(parts(p).pop(), get(p)) };
+    },
     set: async (v) => { writes.push(p); sent.push({ paths: [p], bytes: JSON.stringify(v ?? null).length }); put(p, v); notify(); },
     remove: async () => { writes.push(p); sent.push({ paths: [p], bytes: 4 }); put(p, null); notify(); },
     update: async (u) => {

@@ -471,12 +471,24 @@ await expect("ALLOWED", "bot saves a song's release", db("bot").ref("releaseInfo
 await expect("ALLOWED", "a visitor reads a song's release", visitor.ref("releaseInfo/t1").once("value"));
 await expect("DENIED", "a member writes a song's release", eve.ref("releaseInfo/t1/l").set("My Label"));
 // mods and supermods correct it from the site (fix), within its fields
-await expect("ALLOWED", "a mod corrects a song's release from the site", db("mod1").ref("releaseInfo/t1/fix").set({ y: 2008, l: "Modular", cat: "MODCD050", cc: "AU", by: "mod1", at: 1 }));
+await expect("ALLOWED", "a mod corrects a song's release from the site", db("mod1").ref("releaseInfo/t1/fix").set({ y: 2008, l: "Modular", cat: "MODCD050", by: "mod1", at: 1 }));
 await expect("ALLOWED", "a supermod corrects a song not looked up yet", db("boss").ref("releaseInfo/t9/fix").update({ alb: "In Ghost Colours", by: "boss", at: 2 }));
 await expect("ALLOWED", "a mod clears a correction", db("mod1").ref("releaseInfo/t1/fix/cat").remove());
 await expect("DENIED", "a member corrects one", eve.ref("releaseInfo/t1/fix").set({ y: 2008 }));
 await expect("DENIED", "a mod writes the lookup's own fields", db("mod1").ref("releaseInfo/t1/l").set("Mine"));
-await expect("DENIED", "a country isn't two capital letters", db("mod1").ref("releaseInfo/t1/fix/cc").set("Australia"));
+await expect("DENIED", "a song's own country: the flag is its artist's now", db("mod1").ref("releaseInfo/t1/fix/cc").set("AU"));
+// each artist's country, for every song of theirs: anyone reads it, the bot keeps it, mods correct it (fix)
+await expect("ALLOWED", "bot keeps an artist's country", db("bot").ref("artistInfo/cut-copy").set({ a: "Cut Copy", cc: "AU", at: 1 }));
+await expect("ALLOWED", "a visitor reads an artist's country", visitor.ref("artistInfo/cut-copy").once("value"));
+await expect("DENIED", "a member writes an artist's country", eve.ref("artistInfo/cut-copy/cc").set("GB"));
+await expect("DENIED", "a mod writes what was found", db("mod1").ref("artistInfo/cut-copy/cc").set("GB"));
+await expect("ALLOWED", "a mod corrects an artist's country", db("mod1").ref("artistInfo/cut-copy/fix").set({ cc: "GB", by: "mod1", at: 1 }));
+await expect("ALLOWED", "a supermod corrects an artist with no country yet", db("boss").ref("artistInfo/robyn/fix").set({ cc: "SE", by: "boss", at: 2 }));
+await expect("ALLOWED", "a mod clears a correction", db("mod1").ref("artistInfo/cut-copy/fix").remove());
+await expect("DENIED", "a member corrects one", eve.ref("artistInfo/cut-copy/fix").set({ cc: "GB", by: "eve", at: 1 }));
+await expect("DENIED", "a country isn't two capital letters", db("mod1").ref("artistInfo/cut-copy/fix").set({ cc: "Australia", by: "mod1", at: 1 }));
+await expect("DENIED", "a correction without a country", db("mod1").ref("artistInfo/cut-copy/fix").set({ by: "mod1", at: 1 }));
+await expect("DENIED", "a field it doesn't have", db("mod1").ref("artistInfo/cut-copy/fix").set({ cc: "GB", genre: "Disco" }));
 await expect("DENIED", "a year that isn't one", db("mod1").ref("releaseInfo/t1/fix/y").set(12));
 await expect("DENIED", "a field it doesn't have", db("mod1").ref("releaseInfo/t1/fix/genre").set("Disco"));
 await expect("DENIED", "a member reads the release lookups' cache", eve.ref("releaseCache").once("value"));
