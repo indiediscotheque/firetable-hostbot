@@ -1750,9 +1750,11 @@ test("countdown backfill: each earlier year as the history stood then, moving ye
     const years = Object.keys(out).map(Number);
     assert.ok(years.length >= 2, "the fixture's years: " + years);
     assert.ok(years.every((y) => y >= 2016 && y < 2024), "from 2016, and only before the first live year");
-    const paths = Object.keys(sent[0]);
+    const published = sent.filter((u) => Object.keys(u).some((p) => /^countdown\/years\//.test(p)));
+    assert.equal(published.length, years.length, "each year published as it's done (a run cut off keeps the years it finished)");
+    const paths = published.flatMap((u) => Object.keys(u));
     assert.ok(paths.every((p) => /^countdown\/years\/\d{4}$/.test(p) && !/2024/.test(p)));
-    const first = sent[0]["countdown/years/" + years[0]];
+    const first = published[0]["countdown/years/" + years[0]];
     assert.equal(first.about.backfilled, true);
     assert.equal(first[1].first, true, "the first year has nothing to move against");
     const later = out[years[years.length - 1]];
@@ -1837,6 +1839,17 @@ test("Last.fm at a past year's end: read from its pages as the Wayback Machine s
       state: { maxMs: -1 }, fetch: fetchStub, wait: async () => {}, log: () => {} });
     assert.equal(asked.length, before, "past the run's minutes: nothing more asked");
     assert.equal(sent3.length, 0);
+    // archive.org refusing the run (it blocks an address that asks too fast): DOWN_AFTER in a row with no answer, and it's left alone
+    const many = Array.from({ length: 20 }, (_, i) => ({ s: "r" + i, a: "Gone " + i, t: "Song " + i, y0: 2014 }));
+    let tries = 0;
+    const logs4 = [], state = {};
+    await past.yearEnd(db, { year: 2020, at: Date.UTC(2021, 0, 1), list: many, now: () => 1000, client: { get: async () => null, update: async () => {} }, state,
+      fetch: async () => { tries++; throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNRESET" } }); }, wait: async () => {}, log: (m) => logs4.push(m) });
+    assert.equal(tries, past.DOWN_AFTER, "stopped after " + past.DOWN_AFTER + " requests in a row went unanswered");
+    assert.ok(state.down && /archive\.org stopped answering \(ECONNRESET\)/.test(logs4[0]), logs4[0]);
+    assert.match(logs4[0], /2 looked up: .* 2 not answered/, "the first song three tries, the second two");
+    // why the others had no number: none saved, none near
+    assert.match(logs[0], /5 looked up: 1 with no saved page, 0 none near the year.s end, 0 unreadable, 0 not answered/, logs[0]);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

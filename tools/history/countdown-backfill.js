@@ -85,7 +85,7 @@ async function backfill(db, env, opts, log) {
   };
   /** @type {Object<string, Array<Object>>} */
   var out = {};
-  var prev = null, ever = {}, updates = {};
+  var prev = null, ever = {};
   for (var i = 0; i < years.length; i++) {
     var y = years[i];
     var got = await countdown.rankAt(db, env, { now: plan.midnightAfter(y, tz), size: SIZE, plays: plays, info: info, min: opts.min, yearEnd: yearEnd }, log);
@@ -94,14 +94,14 @@ async function backfill(db, env, opts, log) {
     out[y] = rows;
     var year = { about: { backfilled: true, at: now, asOf: plan.midnightAfter(y, tz), size: rows.length } };
     rows.forEach(function(r) { year[r.rank] = JSON.parse(JSON.stringify(r)); });
-    updates["countdown/years/" + y] = year;
     prev = {};
     rows.forEach(function(r) { prev[r.s] = r.rank; ever[r.s] = true; });
     log("countdown backfill: " + y + ": number one " + rows[0].a + " - " + rows[0].t);
-  }
-  if (c && opts.write && Object.keys(updates).length) {
-    await c.update(updates);
-    log("countdown backfill: published " + Object.keys(out).join(", "));
+    // published as each year is done: a run cut off by the job's time limit keeps the years it finished
+    if (c && opts.write) {
+      await c.update({ ["countdown/years/" + y]: year });
+      log("countdown backfill: published " + y);
+    }
   }
   return out;
 }

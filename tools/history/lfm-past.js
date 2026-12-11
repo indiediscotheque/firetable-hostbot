@@ -16,11 +16,15 @@
 //      by how far that was off for the year's songs that were archived.
 //      Ranked by, never shown (why each song is there says no number)
 // Only the year's best CANDIDATES_ASKED by the room's own score are looked up
-// (the rest can't reach the list on Last.fm's nudge alone, up to 20%), each a
-// polite second apart, at most MAX_REQUESTS a run and MAX_MINUTES (archive.org
-// can be slow: a run must finish, and publish, inside the job's time limit);
-// each year's numbers are saved as it's done, and songs left for later aren't
-// saved, so the next run asks for them.
+// (the rest can't reach the list on Last.fm's nudge alone, up to 20%), each
+// DELAY_MS apart (archive.org allows about 15 requests a minute and blocks an
+// address that asks faster, for an hour or more: the run of December 11, 2026
+// asked a second apart and got nothing back), at most MAX_REQUESTS a run and
+// MAX_MINUTES (a run must finish, and publish, inside the job's time limit).
+// When DOWN_AFTER requests in a row get no answer, archive.org is taken to be
+// refusing this run and isn't asked again until the next. Each year's numbers
+// are saved as it's done, and songs left for later aren't saved, so the next
+// run asks for them.
 "use strict";
 
 var WAYBACK = "https://web.archive.org";
@@ -29,7 +33,8 @@ var SPAN_DAYS = 3 * 365;         // two copies around it at most this far either
 var CANDIDATES_ASKED = 200;
 var MAX_REQUESTS = 3000;
 var MAX_MINUTES = 90;            // a run's lookups stop here, whatever's left (the job has its own time limit)
-var DELAY_MS = 1000;
+var DELAY_MS = 4000;              // 15 a minute
+var DOWN_AFTER = 5;               // requests in a row with no answer: archive.org isn't answering this run
 var DAY = 86400000;
 
 /** A Last.fm page's path for a song: "www.last.fm/music/Cut+Copy/_/Lights+%26+Music" */
@@ -110,17 +115,29 @@ function keep(db, kind, query, value) {
   db.prepare("INSERT OR REPLACE INTO lookups (kind, query, result, fetched_at) VALUES (?, ?, ?, ?)").run(kind, query, JSON.stringify(value), Date.now());
 }
 
-/** One polite request (a second apart; a refusal or an outage is tried again, then given up on: null). */
+/** A request that got no answer: noted (the first one's reason is logged), and DOWN_AFTER in a row stop the run's lookups. */
+function noAnswer(c, why) {
+  if (!c.firstError) c.firstError = why;
+  c.fails = (c.fails || 0) + 1;
+  if (c.fails >= DOWN_AFTER) { c.down = true; c.over = true; }
+}
+
+/** One polite request (DELAY_MS apart; a refusal or an outage is tried again, then given up on: null). */
 async function ask(c, url) {
-  if (c.requests >= c.max || Date.now() - c.started > c.maxMs) { c.over = true; return null; }
+  if (c.requests >= c.max || Date.now() - c.started > c.maxMs) c.over = true;
+  if (c.over) return null;
   for (var attempt = 0; attempt < 3; attempt++) {
     c.requests++;
-    await c.wait(DELAY_MS * (attempt ? 5 * attempt : 1));
+    await c.wait(DELAY_MS * (attempt ? 4 * attempt : 1));
     try {
       var res = await c.fetch(url, { headers: { "User-Agent": "firetable-history (year-end listeners for a countdown)" }, signal: AbortSignal.timeout(30000) });
-      if (res.status === 429 || res.status >= 500) continue;
+      if (res.status === 429 || res.status >= 500) { noAnswer(c, "HTTP " + res.status); if (c.down) return null; continue; }
+      c.fails = 0;
       return res.ok ? await res.text() : "";
-    } catch (e) { /* the network: try again */ }
+    } catch (e) {
+      noAnswer(c, String((e && (e.cause && e.cause.code || e.name)) || e));
+      if (c.down) return null;
+    }
   }
   return null;
 }
@@ -150,10 +167,14 @@ async function copyListeners(c, copy) {
   return n;
 }
 
-/** A song's listeners at `at` from its saved pages; {n} or {none: true} (no copy will do), null when it can't tell yet. */
+/**
+ * A song's listeners at `at` from its saved pages; {n}, or {none} saying why no copy will do
+ * ("copies": none saved, "near": none near enough, "pages": none readable); null when it can't tell yet.
+ */
 async function archivedAt(c, cand, at) {
   var copies = await copiesOf(c, pageUrl(cand.lead || cand.a, cand.base || cand.t));
   if (!copies) return null;
+  if (!copies.length) return { none: "copies" };
   // the copies that can count: the nearest either side of the moment, read one at a time
   var near = copies.map(function(x) { return Object.assign({ ms: tsMs(x.ts) }, x); }).filter(function(x) { return Math.abs(x.ms - at) <= SPAN_DAYS * DAY; });
   var before = near.filter(function(x) { return x.ms <= at; }).sort(function(x, y) { return y.ms - x.ms; }).slice(0, 2);
@@ -169,7 +190,7 @@ async function archivedAt(c, cand, at) {
     }
   }
   var n0 = atMoment(read, at);
-  return n0 ? { n: n0 } : { none: true };
+  return n0 ? { n: n0 } : { none: read.length ? (read.some(function(x) { return x.n > 0; }) ? "near" : "pages") : "near" };
 }
 
 /**
@@ -197,7 +218,7 @@ async function yearEnd(db, o) {
   c.maxMs = c.maxMs != null ? c.maxMs : MAX_MINUTES * 60000;
   var saved = o.client ? (await o.client.get("countdownLfm/" + o.year)) || {} : {};
   var nowYear = new Date().getUTCFullYear();
-  var got = new Map(), updates = {}, asked = 0;
+  var got = new Map(), updates = {}, asked = 0, none = { copies: 0, near: 0, pages: 0 }, unanswered = 0;
   for (var i = 0; i < o.list.length; i++) {
     var cand = o.list[i];
     var have = saved[cand.s];
@@ -205,7 +226,8 @@ async function yearEnd(db, o) {
     if (i >= CANDIDATES_ASKED || c.over) continue;
     asked++;
     var arch = await archivedAt(c, cand, o.at);
-    if (!arch) continue; // not this run
+    if (!arch) { unanswered++; continue; } // not this run
+    if (arch.none) none[arch.none]++;
     var today = o.now(cand);
     if (arch.n) got.set(cand.s, { n: arch.n, how: "archived" });
     if (arch.n || today > 0) updates["countdownLfm/" + o.year + "/" + cand.s] = arch.n ? { n: arch.n, how: "archived", at: Date.now(), a: cand.a, t: cand.t } : null;
@@ -233,10 +255,12 @@ async function yearEnd(db, o) {
   var counts = { saved: 0, archived: 0, estimated: 0 };
   got.forEach(function(g) { counts[g.how === "archived" ? "archived" : g.how === "estimated" ? "estimated" : "saved"]++; });
   log("countdown backfill: " + o.year + ": Last.fm at the year's end: " + counts.archived + " from saved pages, " + counts.estimated + " estimated, " + counts.saved +
-    " kept from before (" + asked + " looked up; estimate x" + fix.toFixed(2) + " from " + off.length + " archived)" + (c.over ? "; the run's lookups ran out: the rest next run" : ""));
+    " kept from before (" + asked + " looked up: " + none.copies + " with no saved page, " + none.near + " none near the year's end, " + none.pages + " unreadable, " +
+    unanswered + " not answered; estimate x" + fix.toFixed(2) + " from " + off.length + " archived)" +
+    (c.down ? "; archive.org stopped answering (" + c.firstError + "): the rest next run" : c.over ? "; the run's lookups ran out: the rest next run" : ""));
   var fn = function(cand) { var g = got.get(cand.s); return g ? g.n : null; };
   fn.shown = function(cand) { var g = got.get(cand.s); return !!g && g.how !== "estimated"; };
   return fn;
 }
 
-module.exports = { yearEnd: yearEnd, pageUrl: pageUrl, listenersIn: listenersIn, atMoment: atMoment, lifeShare: lifeShare, tsMs: tsMs, toNumber: toNumber, MAX_REQUESTS: MAX_REQUESTS };
+module.exports = { DELAY_MS: DELAY_MS, DOWN_AFTER: DOWN_AFTER, yearEnd: yearEnd, pageUrl: pageUrl, listenersIn: listenersIn, atMoment: atMoment, lifeShare: lifeShare, tsMs: tsMs, toNumber: toNumber, MAX_REQUESTS: MAX_REQUESTS };
