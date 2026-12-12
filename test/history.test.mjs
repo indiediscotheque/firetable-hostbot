@@ -2053,3 +2053,41 @@ test("globalTracks: whole every 28 days; in between only the uploads played or f
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("library fingerprints: one per page, by collection; none for meta, the song search, pages that go or pages written in parts", () => {
+  const { hashes } = require("../tools/history/lib-hashes.js");
+  const h = hashes({
+    "discover/lib/meta": { at: 1 },
+    "discover/lib/songs/0": [["a"]],
+    "discover/lib/genres": { "nu-disco": { name: "Nu-Disco" } },
+    "discover/lib/artist/poolside": { plays: 3 },
+    "discover/lib/artist/gone": null,
+    "discover/lib/genreYear/nu-disco_2020": [1],
+    "discover/lib/dj/abc": { a: 1 },
+    "discover/lib/dj/abc/extra": 2,
+    "discover/new": { x: 1 }
+  });
+  assert.deepEqual(Object.keys(h).sort(), ["artist", "dj", "genreYear", "genres"]);
+  assert.deepEqual(Object.keys(h.artist), ["poolside"]);
+  assert.deepEqual(h.dj, {}, "a page written in parts gets none");
+  assert.match(h.genres, /^[0-9a-f]{12}$/);
+  assert.equal(hashes({ "discover/lib/artist/poolside": { plays: 3 } }).artist.poolside, h.artist.poolside, "the same page, the same fingerprint");
+  assert.notEqual(hashes({ "discover/lib/artist/poolside": { plays: 4 } }).artist.poolside, h.artist.poolside, "a changed page, a new one");
+});
+
+test("a library publish writes the pages' fingerprints before the pages", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "libhash-"));
+  try {
+    const store = require("../tools/history/store.js");
+    const { publishLibrary } = require("../tools/history/library.js");
+    const db = store.open(dir);
+    const writes = [];
+    const client = { get: async () => null, keys: async () => [], update: async (u) => { writes.push(Object.keys(u)); } };
+    await publishLibrary(db, {}, { client, write: true, fetchYears: false, years: {}, dir, now: Date.UTC(2026, 11, 12) }, () => {});
+    db.close();
+    assert.deepEqual(writes[0], ["discover/lib/hashes"], "the fingerprints go first");
+    assert.ok(writes.slice(1).some((k) => k.includes("discover/lib/meta")), "then the pages and the meta");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
