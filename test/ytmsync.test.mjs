@@ -764,7 +764,7 @@ test("lookup: the Song / Video toggle, artist pages, and Apple's album pointing 
   assert.match(swaps.summary(r.stats), /Song \/ Video toggle/);
 });
 
-test("the bot's list is held between syncs (one listener), unless YTMUSIC_KEEP_LIST=false", async () => {
+test("the bot's list is held between syncs (one listener, from the first sync on, never just for finding it at start), unless YTMUSIC_KEEP_LIST=false", async () => {
   for (const keepList of [true, false]) {
     const { db } = setup();
     const listens = [];
@@ -773,11 +773,14 @@ test("the bot's list is held between syncs (one listener), unless YTMUSIC_KEEP_L
       on: (ev, fn) => { listens.push(p + ":" + ev); return fn; },
       off: () => { listens.push(p + ":off"); }
     });
-    // findList twice, as two days' syncs would
     const made = ytmsync.createSync({ db, botid: () => BOT, shallowKeys: async (p) => Object.keys(db.get(p) || {}), keepList,
       videos: async () => ({}), playlist: async () => ({ tracks: [] }), search: async () => ({ songs: [], any: 0 }), sources: [], delayMs: 0, now: () => T0 });
+    // finding the list at start (app.js's first look) downloads nothing
     await made.findList();
-    await made.findList();
+    assert.deepEqual(listens, [], "finding the list puts no listener on it");
+    // two days' syncs
+    await made.run();
+    await made.run();
     assert.deepEqual(listens, keepList ? ["playlists/" + BOT + "/ytm1/list:value"] : [], keepList ? "one listener, kept" : "none: read each day");
   }
 });

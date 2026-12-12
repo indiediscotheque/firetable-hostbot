@@ -206,52 +206,8 @@ firebase.auth().onAuthStateChanged(function(user) {
 // A user id from a name ("@name" works too): lib/text.js uidByName
 var uidLookup = function(name) { return text.uidByName(users, name); };
 
-// Usernames are unique whatever their case, through lowercase name claims
-// (nameClaim/<lowercase name> = uid). This gives every existing username its
-// lowercase claim; names claimed before, in their original case, keep working.
-// If two older accounts differ only in case, the earlier member gets the claim
-// and the log says so. Runs once the bot is ready and every 6 hours; it writes
-// nothing once everyone has a claim.
-var nameClashLogged = {};
-var claimLowercaseNames = function() {
-  var db = firebase.database();
-  db.ref("nameClaim").once("value").then(function(snap) {
-    var claims = snap.val() || {};
-    var pending = {};
-    var named = Object.keys(users).filter(function(uid) {
-      return users[uid] && typeof users[uid].username === "string" && /^[0-9A-Za-z_]{1,22}$/.test(users[uid].username);
-    }).sort(function(a, b) {
-      return (users[a].joined || Infinity) - (users[b].joined || Infinity);
-    });
-    named.forEach(function(uid) {
-      var lower = users[uid].username.toLowerCase();
-      var holder = pending[lower] || claims[lower];
-      if (holder === uid) return;
-      var holderName = holder && users[holder] && users[holder].username;
-      if (typeof holderName === "string" && holderName.toLowerCase() === lower) {
-        if (!nameClashLogged[lower]) {
-          nameClashLogged[lower] = true;
-          console.log("names: " + holderName + " and " + users[uid].username + " differ only in case; " + holderName + " holds the claim.");
-        }
-        return;
-      }
-      pending[lower] = uid;
-    });
-    var names = Object.keys(pending);
-    if (!names.length) return;
-    return Promise.all(names.map(function(lower) {
-      return db.ref("nameClaim/" + lower).set(pending[lower]).then(function() { return 1; }, function(err) {
-        console.log("names: couldn't claim " + lower + ":", err.message);
-        return 0;
-      });
-    })).then(function(done) {
-      console.log("names: added " + done.reduce(function(a, b) { return a + b; }, 0) + " lowercase name claim(s).");
-    });
-  }).catch(function(err) {
-    console.log("names: couldn't read the name claims (are the latest firebase-rules.json published?):", err.message);
-  });
-};
-setInterval(claimLowercaseNames, 6 * 60 * 60 * 1000);
+// Every username's lowercase claim (lib/name-claims.js), once the bot is ready and every 6 hours
+var nameClaims = require("./lib/name-claims").createNameClaims({ db: function() { return firebase.database(); }, users: function() { return users; }, log: console.log });
 
 // What the bot says: talk (to the room in chat) and notify (to one person:
 // a toast on the site and a push, without pinging them in chat): lib/say.js
@@ -593,6 +549,9 @@ var currentListRef = function() {
   if (!queueRef && song && song.djid && song.cid) queueRef = djListRef(song.djid);
   return queueRef;
 };
+
+// A copy on disk of something read from the database, so a restart doesn't read it again (lib/disk-copy.js)
+var diskCopy = function(name) { return require("./lib/disk-copy").createDiskCopy({ name: name, env: process.env, log: console.log }); };
 
 // A number from the environment (unset or not a number: the fallback)
 var envNumber = function(name, fallback) {
@@ -1294,7 +1253,13 @@ var discoverPlayed = function() {
 // The rest once a day (and a few minutes after a start). A job only counts
 // as done for the day when it worked; one that failed (the database rules not
 // published yet, YouTube or the network down) is tried again within 30 minutes.
-var discoverDone = {};
+// What's done today is kept on disk with the version of the code that did it,
+// so a restart doesn't run them again unless that code changed (a fix to it is
+// seen at once).
+var discoverDoneCopy = diskCopy("discover-done");
+var discoverCode = require("./lib/disk-copy").codeVersion(["discover", "charts", "tag-fixes", "room-stats", "diff-paths", "play-reads", "playlog-window"]);
+var discoverKept = discoverDoneCopy.read() || {};
+var discoverDone = (discoverKept.code === discoverCode && discoverKept.done) || {};
 var discoverRunning = {};
 var discoverJob = function(name, fn) {
   var day = new Date().toDateString();
@@ -1303,6 +1268,7 @@ var discoverJob = function(name, fn) {
   discoverDo(name, fn).then(function(ok) {
     discoverRunning[name] = false;
     if (ok) discoverDone[name] = day;
+    if (ok) discoverDoneCopy.write({ code: discoverCode, done: discoverDone });
   });
 };
 var discoverTick = function() {
@@ -1330,7 +1296,8 @@ var discoverPlay = require("./lib/discover-play").createDiscoverPlay({
   lookup: function(items, o) { return swapper().lookup(items, o); },
   busy: function() { return !!(swapperInstance && swapperInstance.state.running); },
   log: console.log, minutes: envNumber("DISCOVER_PLAY_MINUTES", 60), maxChecks: envNumber("DISCOVER_PLAY_CHECKS", 2500),
-  maxSongs: envNumber("DISCOVER_PLAY_SONGS", 150), maxSearches: envNumber("DISCOVER_PLAY_SEARCHES", 150)
+  maxSongs: envNumber("DISCOVER_PLAY_SONGS", 150), maxSearches: envNumber("DISCOVER_PLAY_SEARCHES", 150),
+  diskIndex: diskCopy("discover-play-index"), diskSaved: diskCopy("discover-play")
 });
 setInterval(function() { if (discoverOn && started && process.env.DISCOVER_PLAY !== "false") discoverPlay.tick(); }, 10 * 60 * 1000);
 // Genre playlists on YouTube Music (lib/ytplaylists.js), daily at
@@ -1409,7 +1376,7 @@ if (socialTrigger) {
 // ─── Push notifications: @mentions to phones and computers (lib/push.js) ────
 var push = require("./lib/push").createPush({
   db: function() { return firebase.database(); },
-  env: process.env,
+  env: process.env, pruneCopy: diskCopy("push-prune"),
   users: function() { return users; },
   botid: function() { return botid; },
   serverNow: serverNow,
@@ -1589,7 +1556,7 @@ var markChatReady = function() {
   tagSystem.start();
   grabSummaries.start();
   songImports.start();
-  claimLowercaseNames();
+  nameClaims.start();
   mentions.prune();
   push.init();
   bus.start();
@@ -1638,7 +1605,7 @@ var tagReview = require("./lib/tag-review").createTagReview({ db: function() { r
 // Every song's release: album, label, catalog number, year, country (lib/release.js)
 var release = require("./lib/release").createRelease({
   db: function() { return firebase.database(); }, now: serverNow, song: function() { return song; }, http: http, env: process.env,
-  youtubeSnippets: function(ids) { return youtubeSnippets(ids); }
+  youtubeSnippets: function(ids) { return youtubeSnippets(ids); }, passCopy: diskCopy("release-pass")
 });
 
 // The year-end countdown (lib/countdown.js): the room's favourite songs, number one at midnight on New Year's Eve
