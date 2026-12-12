@@ -1925,3 +1925,65 @@ test("Last.fm refusing a method for good (Pro only) is asked once, kept from the
     globalThis.fetch = realFetch;
   }
 });
+
+test("a publish files the names it leaves in the bot's name index: all of it the first time, then only what's new, never what it took out", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "names-"));
+  try {
+    const store = require("../tools/history/store.js");
+    const refs = require("../lib/name-refs.js");
+    const { keep } = require("../tools/history/name-index.js");
+    const { writeAll } = require("../tools/history/publish.js");
+    const db = store.open(dir);
+    const ins = db.prepare("INSERT INTO uploads (type, cid, track_id, artist, title) VALUES (?, ?, ?, ?, ?)");
+    ins.run(1, "aaaaaaaaaaa", "t1", "POOLSIDE", "Harvest Moon");      // retagged by this publish
+    ins.run(1, "bbbbbbbbbbb", "t1", "Poolside", "Harvest Moon (Official Video)");
+    ins.run(1, "ccccccccccc", "t2", "Unavailable", "Video");           // a placeholder taken out
+    ins.run(2, "123", "t3", null, null);                                // ADAM only: no room tags
+    let root = {};
+    const sent = [];
+    const c = {
+      get: async (p) => (p === "globalNameRefsMeta" ? root.meta || null : null),
+      update: async (u) => {
+        sent.push(u);
+        Object.entries(u).forEach(([p, v]) => {
+          if (p === "globalNameRefsMeta") root.meta = { v: v.v, at: 1 };
+          else if (p === "globalNameRefsMeta/at") root.meta.at = 2;
+        });
+      }
+    };
+    const updates = {
+      "globalTracks/1aaaaaaaaaaa/artist": "Poolside", "globalTracks/1aaaaaaaaaaa/title": "Harvest Moon", "globalTracks/1aaaaaaaaaaa/song": "t1",
+      "globalTracks/1ccccccccccc": null,
+      "globalTracks/2123/song": "t3",
+      "globalSongs/t1/artist": "Poolside", "globalSongs/t1/title": "Harvest Moon", "globalSongs/t1/plays": 3,
+      "globalSongs/tGONE": null,
+      "globalWorks/w1/artist": "Poolside", "globalWorks/w1/title": "Harvest Moon",
+      "globalTracks/1ddddddddddd": { artist: "Someone", title: "Tune (Poolside Remix)", type: 1, song: "t9" } // a placeholder named again
+    };
+    const paths = (u) => Object.keys(u).filter((p) => p.startsWith("globalNameRefs/")).sort();
+
+    assert.equal(await keep(db, c, updates, () => {}, writeAll), 6);
+    const first = sent.flatMap(paths);
+    assert.deepEqual(first, [
+      "globalNameRefs/poolside/st1", "globalNameRefs/poolside/t1aaaaaaaaaaa", "globalNameRefs/poolside/t1bbbbbbbbbbb",
+      "globalNameRefs/poolside/t1ddddddddddd", "globalNameRefs/poolside/ww1", "globalNameRefs/someone/t1ddddddddddd"
+    ].sort(), "every record under each artist its tags name, as this publish leaves them; nothing it took out");
+    assert.deepEqual(root.meta, { v: refs.VERSION, at: 1 }, "no index yet: the whole of it, and which build");
+    assert.ok(!first.some((p) => /POOLSIDE|ccccccc|2123/.test(p)), "not the old spelling, the placeholder or an upload without room tags");
+
+    sent.length = 0;
+    updates["globalSongs/t2/artist"] = "New Act";
+    updates["globalSongs/t2/title"] = "First Song";
+    assert.equal(await keep(db, c, updates, () => {}, writeAll), 1);
+    const newAct = refs.safeKey(require("../lib/retag.js").nameKeys("New Act", "First Song")[0]);
+    assert.deepEqual(sent.flatMap(paths), ["globalNameRefs/" + newAct + "/st2"], "the next publish sends only what's new");
+    assert.equal(root.meta.at, 2, "and says the index has this publish in it");
+
+    root = {};
+    sent.length = 0;
+    assert.equal(await keep(db, c, updates, () => {}, writeAll), 7, "the index gone (or of another build): all of it again");
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

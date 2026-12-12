@@ -362,6 +362,8 @@ async function publish(db, env, opts, log) {
   paths.forEach(function(p) { rest[p] = updates[p]; });
   var skipped = await writeAll(c, rest, log, true);
   await c.update(ready);
+  // the names it leaves, filed in the bot's name index, so the next tag fix doesn't read the whole library
+  await require("./name-index").keep(db, c, updates, log, writeAll).catch(function(e) { log("  name index: not filed (" + (e && e.message) + "); the bot builds it itself"); });
   if (skipped.length) log("  " + skipped.length + " values the database refused were left out: " + skipped.slice(0, 10).join(", ") + (skipped.length > 10 ? ", ..." : ""));
   log("published. The bot now shows true first plays and the room's own play counts (undo with: publish --off)");
   return counts;

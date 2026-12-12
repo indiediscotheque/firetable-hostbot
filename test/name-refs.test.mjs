@@ -54,14 +54,16 @@ test("a fix planned on the index's records writes exactly what it would on the w
   }
 });
 
-test("the index is fresh only when it's there, of this build, under a week old and newer than the history's last publish", async () => {
+test("the index is fresh only when it's there, of this build, under 4 weeks old and newer than the history's last publish", async () => {
   const now = Date.UTC(2026, 11, 2), D = 86400000;
   const fresh = (data) => refs.createNameRefs({ db: () => fakeDb(data), now: () => now, log: () => {} }).fresh();
   assert.equal(await fresh({}), false, "none yet");
   assert.equal(await fresh({ globalNameRefsMeta: { v: refs.VERSION, at: now - D } }), true);
-  assert.equal(await fresh({ globalNameRefsMeta: { v: refs.VERSION, at: now - 8 * D } }), false, "a week old");
+  assert.equal(await fresh({ globalNameRefsMeta: { v: refs.VERSION, at: now - 8 * D } }), true, "a week old is still fresh: everything that names a record adds it");
+  assert.equal(await fresh({ globalNameRefsMeta: { v: refs.VERSION, at: now - 29 * D } }), false, "4 weeks old");
   assert.equal(await fresh({ globalNameRefsMeta: { v: refs.VERSION - 1, at: now - D } }), false, "an older build");
   assert.equal(await fresh({ globalNameRefsMeta: { v: refs.VERSION, at: now - D }, globalSongsMeta: { published_at: now - 1000 } }), false, "the history renamed songs since");
+  assert.equal(await fresh({ globalNameRefsMeta: { v: refs.VERSION, at: now - 500 }, globalSongsMeta: { published_at: now - 1000 } }), true, "a publish that filed its names (tools/history/name-index.js)");
 });
 
 test("a spreading fix reads the whole library once, builds the index, and the next reads only the artist's records", async () => {
