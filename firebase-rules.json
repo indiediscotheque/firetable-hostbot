@@ -506,7 +506,7 @@
     "globalTracks": {
       ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
-      ".indexOn": ["song"],
+      ".indexOn": ["song", "last_play_date"],
       "$trackid":{
         ".read": true,
         "artist":{

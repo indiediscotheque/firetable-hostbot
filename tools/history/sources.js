@@ -506,24 +506,6 @@ function listsToRead(users, last, now, full) {
 }
 
 // The same, read live as the bot. Playlists and queues are read DJ by DJ.
-// The room's tags are what they are now: an upload taken out of globalTracks
-// (by a publish, or by hand) leaves its old tags behind in the history unless
-// they're let go. Only the tags go: its first and last plays were plays, and
-// stay. Not done on a read that came back much smaller than what the history
-// has (a failed read).
-function pruneGone(db, source, node) {
-  var keep = new Set(Object.keys(node || {}));
-  var rows = db.prepare("SELECT id, ref FROM obs WHERE source = ? AND role = 'tag'").all(source);
-  var known = new Set(rows.map(function(r) { return String(r.ref).split(/[:/]/)[0]; }));
-  if (!keep.size || keep.size < known.size * 0.9) return 0;
-  var del = db.prepare("DELETE FROM obs WHERE id = ?");
-  return store.tx(db, function() {
-    var n = 0;
-    rows.forEach(function(r) { if (!keep.has(String(r.ref).split(/[:/]/)[0])) { del.run(r.id); n++; } });
-    return n;
-  });
-}
-
 async function fetchFirebase(db, env, opts, log) {
   var c = fb.client(env), readAt = Date.now(); // when the room's tags were read: publish keeps what changed since (mod-fixes.js)
   var counts = {};
@@ -547,6 +529,7 @@ async function fetchFirebase(db, env, opts, log) {
     try { named[np] = (await c.get(np)) || {}; } catch (e) { named[np] = {}; }
   }
   var ctx = store.tx(db, function() { return namesContext(db, named); });
+  var tracksRead = null;
   for (var p of ["globalTracks", "songHistory", "newMusic", "playLog", "tagLog", "globalTrackRaws", "globalArtists", "globalDjs"]) {
     if (!want(p)) continue;
     try {
@@ -563,7 +546,11 @@ async function fetchFirebase(db, env, opts, log) {
           log("  " + p + ": " + Object.keys(node).length + "...");
         }, after || undefined);
         if (after) log("  playLog: " + Object.keys(node).length + " plays since the last run (the rest are in the history already)");
-      } else if (p === "globalTracks" || p === "globalTrackRaws") {
+      } else if (p === "globalTracks") {
+        // whole every 28 days; in between, only the uploads played or fixed since (tracks-since.js)
+        tracksRead = await require("./tracks-since").readTracks(db, c, opts, log);
+        node = tracksRead.node;
+      } else if (p === "globalTrackRaws") {
         await c.getPaged(p, 20000, function(page) { Object.assign(node, page); log("  " + p + ": " + Object.keys(node).length + "..."); });
       } else {
         node = await c.get(p);
@@ -572,8 +559,8 @@ async function fetchFirebase(db, env, opts, log) {
       counts[p] = writeNode(db, p, node, log, ctx);
       if (p === "playLog" && lastKey) store.setState(db, "fb:playLog:last", lastKey);
       log("  " + p + ": " + counts[p] + " observations");
-      if (p === "globalTracks") {
-        var gone = pruneGone(db, "fb:globalTracks", node);
+      if (p === "globalTracks" && tracksRead) {
+        var gone = tracksRead.done();
         if (gone) log("  globalTracks: the old tags of " + gone + " uploads no longer in the room's tags let go");
       }
     } catch (e) {
@@ -690,7 +677,7 @@ async function importLastfmCsv(db, file, user, log) {
   return { rows: res.rows, written: w.count(), skipped: skipped };
 }
 
-module.exports = { pruneGone: pruneGone, validUpload: validUpload, repairAdamId: repairAdamId, listsToRead: listsToRead,
+module.exports = { pruneGone: require("./tracks-since").pruneGone, validUpload: validUpload, repairAdamId: repairAdamId, listsToRead: listsToRead,
   importAdam: importAdam,
   importFirebaseFile: importFirebaseFile,
   fetchFirebase: fetchFirebase,
