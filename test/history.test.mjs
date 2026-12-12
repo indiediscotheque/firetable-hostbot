@@ -1987,3 +1987,69 @@ test("a publish files the names it leaves in the bot's name index: all of it the
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("globalTracks: whole every 28 days; in between only the uploads played or fixed since; whole again while the index isn't published", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tracks-"));
+  try {
+    const store = require("../tools/history/store.js");
+    const { readTracks, TRACKS_FULL_DAYS } = require("../tools/history/tracks-since.js");
+    const db = store.open(dir);
+    const live = {
+      "1aaaaaaaaaaa": { artist: "Poolside", title: "Harvest Moon", last_play_date: 1000 },
+      "1bbbbbbbbbbb": { artist: "Someone", title: "Old", last_play_date: 500 },
+      "1ccccccccccc": { artist: "Fixed", title: "By A Mod", last_play_date: 400 }
+    };
+    let indexed = true;
+    const asked = [];
+    const c = {
+      getPaged: async (p, size, onPage) => { asked.push("whole " + p); await onPage(JSON.parse(JSON.stringify(live))); },
+      get: async (p, q) => {
+        asked.push(p + (q && q.orderBy ? " by " + JSON.parse(q.orderBy) : ""));
+        if (p === "globalTracks" && q) {
+          if (!indexed) throw Object.assign(new Error("database answered 400: Index not defined"), { refused: true });
+          return Object.fromEntries(Object.entries(live).filter(([, v]) => v.last_play_date >= Number(q.startAt)));
+        }
+        if (p === "tagLog") return { "-t1": { k: "1ccccccccccc", at: Number(q.startAt) + 1 }, "-t2": { k: "1aaaaaaaaaaa", at: Number(q.startAt) + 2 }, "-t3": { k: "bad/key" } };
+        return JSON.parse(JSON.stringify(live[p.split("/")[1]] ?? null));
+      }
+    };
+    const fakeObs = (node) => { const w = store.obsWriter(db); Object.keys(node).forEach((k) => w.add({ source: "fb:globalTracks", ref: k, artist: node[k].artist, title: node[k].title, role: "tag" })); };
+
+    let r = await readTracks(db, c, {}, () => {});
+    assert.equal(r.full, true, "a new history reads it whole");
+    assert.deepEqual(asked, ["whole globalTracks"]);
+    fakeObs(r.node);
+    r.done();
+
+    asked.length = 0;
+    const now = Date.now();
+    live["1aaaaaaaaaaa"].last_play_date = now;
+    const said = [];
+    r = await readTracks(db, c, {}, (m) => said.push(m));
+    assert.equal(r.full, false);
+    assert.deepEqual(Object.keys(r.node).sort(), ["1aaaaaaaaaaa", "1ccccccccccc"], "the upload played since, and the one a mod fixed since; not the rest");
+    assert.deepEqual(asked, ["globalTracks by last_play_date", "tagLog by at", "globalTracks/1ccccccccccc"], "one query, the run's fixes, one small read per fix not played");
+    assert.ok(said.some((m) => /1 uploads played and 1 more fixed since the last run/.test(m)), said.join("\n"));
+    r.done();
+
+    asked.length = 0;
+    indexed = false;
+    r = await readTracks(db, c, {}, (m) => said.push(m));
+    assert.equal(r.full, true, "the index not published yet: whole, as before");
+    assert.ok(said.some((m) => /publish firebase-rules\.json/.test(m)));
+    r.done();
+
+    indexed = true;
+    asked.length = 0;
+    r = await readTracks(db, c, { full: true }, () => {});
+    assert.deepEqual(asked, ["whole globalTracks"], "--full reads it whole");
+    r.done();
+    store.setState(db, "fb:globalTracks:read", { at: now, full: now - (TRACKS_FULL_DAYS + 1) * 86400000 });
+    asked.length = 0;
+    r = await readTracks(db, c, {}, () => {});
+    assert.equal(r.full, true, "and so does the first run after 28 days");
+    db.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -58,7 +58,7 @@ on:
         type: boolean
         default: false
       full_read:
-        description: "Read the whole room database (normally only what's new: the play log since the last run, and the lists of DJs in the room since then; everything every 28 days)"
+        description: "Read the whole room database (normally only what's new: the play log since the last run, the uploads played or fixed since then, and the lists of DJs in the room since then; everything every 28 days)"
         type: boolean
         default: false
       countdown_backfill:
