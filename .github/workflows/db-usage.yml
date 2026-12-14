@@ -1,0 +1,57 @@
+# Database usage: how much of Firebase's free plan the room has used, read
+# from Google's own counters (tools/db-usage.js): this month's downloads
+# against the 10 GB limit and where the month is heading at the last week's
+# pace, what's stored against 1 GB, and the most connections at once against
+# 100. Past the download or storage limit Firebase switches the database off
+# until the month ends, so this says so weeks earlier. The report (with each
+# day's downloads) is on the run's summary page. The run fails, so GitHub
+# emails, when it needs a look: the month is heading past 85% of the limit,
+# a day downloaded several times what days usually do, storage or connections
+# are past 80% of theirs, or the database is switched off.
+# Every day, and by hand: Actions → Database usage → Run workflow.
+# Needs the repository secret GCP_MONITOR_KEY: the JSON key of a Google
+# service account with the "Monitoring Viewer" role only (README "staying
+# inside Firebase's free plan" has the setup; it can't read or write the database),
+# and FIREBASE_DB (already set for the Play history workflow) to name the
+# database. Without the key the run passes with a warning. The repository
+# variable USAGE_WARN_PERCENT moves the 85.
+# GitHub pauses scheduled workflows after 60 days without a commit to the
+# repository; Actions → Database usage → Enable workflow starts it again.
+
+name: Database usage
+
+on:
+  schedule:
+    - cron: "23 11 * * *"
+  workflow_dispatch:
+    inputs:
+      warn:
+        description: "Fail when the month heads past this percent of the download limit"
+        type: number
+        default: 85
+
+concurrency:
+  group: db-usage
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GCP_MONITOR_KEY: ${{ secrets.GCP_MONITOR_KEY }}
+      FIREBASE_DB: ${{ secrets.FIREBASE_DB }}
+      WARN_PERCENT: ${{ inputs.warn || vars.USAGE_WARN_PERCENT || 85 }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: tools
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Report
+        run: node tools/db-usage.js

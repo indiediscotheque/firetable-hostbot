@@ -11,6 +11,15 @@
 - Don't merge with CI red or a conflict: fix the cause (never skip or disable a test), push, and merge when it's green.
 - After merging, say what's needed to put it live (a bot restart, a workflow run, a deploy).
 
+## Database downloads
+Firebase's free plan gives the room's database 10 GB of downloads a month, 1 GB stored and 100 connections at once, and counts every byte it sends: to the bot, to every workflow run, to every open page. Past the limit the database is switched off until the month ends. The **Database usage** workflow (`tools/db-usage.js`) reads the real figures daily and fails when the month is heading over (README, "staying inside Firebase's free plan").
+- A restart downloads nothing it had: the bot restarts on every merge, so what a start needs and rarely changes is kept on disk with a stamp (`lib/disk-copy.js`; `test/restarts.test.mjs` checks what a start reads).
+- Never read a whole collection (`users`, `globalTracks`, `globalSongs`, `cards`, `queues`, `playlists`, `swapCache`, `releaseInfo`…) for one answer. Ask by an index (and add its `.indexOn` to `firebase-rules.json`), read only the keys (`shallow`), read what changed since the last run, or keep the sum as it changes.
+- Follow with a listener, or read once: never read the same thing again on a timer.
+- What the bot writes where pages follow is sent to every open page. Write the field that changed (`update`, `lib/diff-paths.js`), only when it changed, and nothing on a timer.
+- Anything that grows gets pruned (`lib/prune.js`): storage has a limit too.
+- A workflow or tool reads only what's new since its last run, and keeps the rest between runs.
+
 ## File size and where code goes
 `app.js` is the room itself: its state, the song flow, and the wiring between the parts. Everything else lives in `lib/`, one job a module, each exporting a `create…(deps)` that's handed what it needs from `app.js` as getters (`lib/push.js`, `lib/gts.js`, `lib/commands.js` and the rest show the pattern), with unit tests in `test/`.
 - A new feature goes in a `lib/` module of its own, never as a new section of `app.js`. A function that would pass 80 lines is split into named helpers.
