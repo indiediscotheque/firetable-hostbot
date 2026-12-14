@@ -520,6 +520,27 @@ Visitors' browsers report two things to the database (firetable-user `js/telemet
 
 The **Site health** workflow (`.github/workflows/site-health.yml`, `tools/site-health.js`) reads the last week every Monday, or on demand (Actions → Site health → Run workflow). It writes a report on the run's summary page: errors grouped by what and where, with their line in the source (from the site's source maps, while that version of the file is still live), and each vital's 75th percentile on phones and computers, rated as Google rates them. The run fails, so GitHub emails you, when there's an error in a script that's still live, or a vital is poor (largest paint over 4 s, response to input over 500 ms, layout shift over 0.25) over 20 or more visits. It reads as the bot, with the secrets the Play history workflow already has. Needs the latest `firebase-rules.json` published.
 
+## staying inside Firebase's free plan
+The free plan (Spark) gives the room's database **10 GB of downloads a month, 1 GB stored and 100 connections at once**. Every byte the database sends counts: to every browser with the site open, to the bot, to every workflow run, with the encryption and connection overhead on top (about 3.5 KB each time a connection opens). Past the download or storage limit Firebase switches the database off until the month ends, and the 101st connection is refused. Nothing else the room uses from Firebase is metered (sign-in is free; there's no Hosting, Storage, Functions or Firestore).
+
+**The watch.** The **Database usage** workflow (`.github/workflows/db-usage.yml`, `tools/db-usage.js`) reads Google's own counters every day (Cloud Monitoring, the figures the Firebase console's Usage tab draws) and writes a report on the run's summary page: this month's downloads against the limit and where the month is heading at the last week's pace, what a day may still use, what's stored, the most connections at once, each of the last 14 days (how much was data and how much was connections opening), and the kinds of request made. The run fails, so GitHub emails you, when
+- the month is heading past 85% of the download limit (the repository variable `USAGE_WARN_PERCENT` moves it), or is past it already
+- a day downloaded three times what days usually do (and more than an even day's share, 333 MB): something started downloading more, days before the month's total shows it
+- storage or connections are past 80% of their limit
+- the database is switched off.
+
+**Setting it up (once).** It needs a key that can read those counters and nothing else:
+1. [console.cloud.google.com](https://console.cloud.google.com), the room's Firebase project → IAM & Admin → Service Accounts → Create service account (say `usage-reader`) → role **Monitoring Viewer** → Done.
+2. Open it → Keys → Add key → Create new key → JSON. A file downloads.
+3. GitHub → this repository → Settings → Secrets and variables → Actions → New repository secret, named `GCP_MONITOR_KEY`, with the whole file as its value. Delete the file.
+4. Actions → Database usage → Run workflow.
+
+The key can't read or write the database. Until it's set the run passes with a warning. If the first run says the Cloud Monitoring API hasn't been used in the project or is disabled, open the address in its message, press Enable, and run it again. By hand: `node tools/db-usage.js` with `GCP_MONITOR_KEY` (the file's contents on one line) and `FIREBASE_DB` in the environment or `.env`.
+
+**When it says to look.** The day-by-day table says when it started; a deploy, a merge or a workflow run that day is the first suspect. A high share for connections means many short visits or requests (robots, a workflow in a loop); a high share of data means something downloads more than it shows. For which part of the database, the Firebase CLI's profiler lists downloads by path while it runs (`npx firebase-tools database:profile --duration 120`, signed in as the project's owner; its figures leave the overhead out).
+
+**What keeps it down.** The site downloads only what a page shows, and its `downloads` test suite measures every kind of visit against a recorded budget (firetable-user `tests/downloads.mjs`); robots and pages nobody is looking at don't connect at all (firetable-user `js/ft-connection.js`). The bot keeps on disk what a restart would download again (`lib/disk-copy.js`), follows instead of re-reading, and the rules let only the bot download a whole collection ([database rules](#database-rules), "What reading costs"). CLAUDE.md, "Database downloads", has the rules new code keeps to.
+
 ## database rules
 `firebase-rules.json` is applied separately: Firebase console → Realtime Database → Rules, paste the file, Publish (or `npx firebase deploy --only database` with the Firebase CLI; `firebase.json` points at the file). Updating or restarting the bot doesn't change the rules, so deploy them whenever this file changes.
 
