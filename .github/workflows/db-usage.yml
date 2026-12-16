@@ -12,7 +12,8 @@
 # still overrun a month), a day downloaded several times what days usually do,
 # storage or connections are past 80% of theirs, or the database is switched off.
 # Every day, and by hand: Actions → Database usage → Run workflow ("Every
-# hour" lists all 72 hours of the last 3 days, to find what a heavy day was).
+# hour" lists all 72 hours of the last 3 days, and an hour typed in is shown
+# minute by minute, to find what a heavy day was).
 # Needs the repository secret GCP_MONITOR_KEY: the JSON key of a Google
 # service account with the "Monitoring Viewer" role only (README "staying
 # inside Firebase's free plan" has the setup; it can't read or write the database),
@@ -38,6 +39,10 @@ on:
         description: "Every hour of the last 3 days, not only the heaviest"
         type: boolean
         default: false
+      zoom:
+        description: "One hour minute by minute as well (UTC), like 2026-12-15T00"
+        type: string
+        default: ""
 
 concurrency:
   group: db-usage
@@ -56,6 +61,7 @@ jobs:
       WARN_PERCENT: ${{ inputs.warn || vars.USAGE_WARN_PERCENT || 85 }}
       BUDGET_USD: ${{ vars.USAGE_BUDGET_USD }}
       HOURS: ${{ inputs.hours && 'all' || '' }}
+      ZOOM: ${{ inputs.zoom }}
     steps:
       - uses: actions/checkout@v7
         with:

@@ -27,6 +27,8 @@
 //                                the bot's .env to name the database)
 //   node tools/db-usage.js --hours   every hour of the last 3 days, not only
 //                                the heaviest (HOURS=all in the workflow)
+//   node tools/db-usage.js --zoom 2026-12-15T00   that hour (UTC) minute by
+//                                minute as well (ZOOM in the workflow)
 // GCP_MONITOR_KEY is the JSON key of a Google service account that has the
 // "Monitoring Viewer" role and nothing else: it can read these counters and
 // can't read or write the database (README "staying inside Firebase's free plan").
@@ -45,6 +47,7 @@ var PAID = { sent: 1, stored: 5, connections: 200000 };
 var NO_LIMIT = 1e15;
 var HOURS = 72;        // hour by hour this far back…
 var HEAVY = 12;        // …of which the heaviest are shown
+var MINUTES = 20;      // of an hour looked at minute by minute, its heaviest
 var NEAR = 0.8;        // of storage or connections: time to look
 var SPIKE = 3;         // a day this many times the usual day…
 var SPIKE_MIN = FREE.sent / 30; // …and over an even day's share of the month
@@ -153,33 +156,52 @@ function byDay(list, pickMax) {
   return days;
 }
 
-function hourOf(at) { return new Date(at - 1).toISOString().slice(0, 13); }
+/** The hour ("2026-12-13T14", 13 letters) or minute (16) a point's period fell in: one that ended at 15:00 is 14. */
+function slot(at, len) { return new Date(at - 1).toISOString().slice(0, len); }
 
-/** { "2026-12-13T14": value } from hour-aligned points (the hour that ended at 15:00 is 14). */
-function byHour(list, pickMax) {
-  var hours = {};
+/** { "2026-12-13T14": value } from hour-aligned points (len 16: minute-aligned ones). */
+function byTime(list, len, pickMax) {
+  var out = {};
   (list || []).forEach(function(ts) {
     points(ts).forEach(function(p) {
-      var h = hourOf(p.at);
-      hours[h] = pickMax ? Math.max(hours[h] || 0, p.v) : (hours[h] || 0) + p.v;
+      var k = slot(p.at, len);
+      out[k] = pickMax ? Math.max(out[k] || 0, p.v) : (out[k] || 0) + p.v;
     });
   });
-  return hours;
+  return out;
 }
 
 function kindOf(ts) { return (ts.metric && ts.metric.labels && ts.metric.labels.operation_type) || "other"; }
 
 /** { "2026-12-13T14": { rest_get: 120, … } } from series kept apart by kind of request. */
-function opsByHour(list) {
-  var hours = {};
+function opsByTime(list, len) {
+  var out = {};
   (list || []).forEach(function(ts) {
     var kind = kindOf(ts);
     points(ts).forEach(function(p) {
-      var h = hours[hourOf(p.at)] = hours[hourOf(p.at)] || {};
-      h[kind] = (h[kind] || 0) + p.v;
+      var k = slot(p.at, len);
+      out[k] = out[k] || {};
+      out[k][kind] = (out[k][kind] || 0) + p.v;
     });
   });
-  return hours;
+  return out;
+}
+
+/**
+ * Downloads, connections and kinds of request over a stretch, in periods of
+ * `period` seconds keyed by `len` letters of their time.
+ * @returns {Promise<{sent: Object, data: Object, peak: Object, ops: Object}>}
+ */
+function stretch(c, q, len, notes, what) {
+  var sum = Object.assign({ align: "ALIGN_SUM" }, q);
+  return Promise.all([
+    soft(series(c, "network/sent_bytes_count", sum), notes, "Downloads " + what),
+    soft(series(c, "network/sent_payload_bytes_count", sum), notes, "Data " + what),
+    soft(series(c, "network/active_connections", Object.assign({}, q, { align: "ALIGN_MAX" })), notes, "Connections " + what),
+    soft(series(c, "network/api_hits_count", Object.assign({ by: "metric.labels.operation_type" }, sum)), notes, "Kinds of request " + what)
+  ]).then(function(got) {
+    return { sent: byTime(got[0], len), data: byTime(got[1], len), peak: byTime(got[2], len, true), ops: opsByTime(got[3], len) };
+  });
 }
 
 /** A metric that may not be there (a new project has no points yet): [] instead of failing. */
@@ -189,7 +211,8 @@ function soft(p, notes, what) {
 
 /**
  * Everything the report needs.
- * @param {{key: Object, dbUrl?: string, fetchFn?: Function, now?: number, days?: number}} o
+ * @param {{key: Object, dbUrl?: string, fetchFn?: Function, now?: number, days?: number, zoom?: string}} o
+ *   zoom: an hour to read minute by minute as well ("2026-12-15T00", UTC)
  */
 async function gather(o) {
   var now = o.now || Date.now();
@@ -199,7 +222,6 @@ async function gather(o) {
   var span = { from: midnight - (o.days || 30) * DAY, to: midnight };
   var week = { from: midnight - 7 * DAY, to: midnight };
   var hourEnd = Math.floor(now / HOUR) * HOUR;
-  var hours = { from: hourEnd - HOURS * HOUR, to: hourEnd, period: 3600 };
   var byKind = { by: "metric.labels.operation_type" };
   var notes = [];
   var daily = function(name, align, q) { return series(c, name, Object.assign({ align: align }, q || span)); };
@@ -224,10 +246,8 @@ async function gather(o) {
     soft(daily("network/active_connections", "ALIGN_MAX"), notes, "Connections day by day"),
     soft(daily("network/active_connections", "ALIGN_MAX", { from: now - DAY, to: now, period: 3600 }), notes, "Today's connections"),
     soft(daily("network/api_hits_count", "ALIGN_SUM", Object.assign({ period: 7 * 86400 }, byKind, week)), notes, "Kinds of request"),
-    soft(daily("network/sent_bytes_count", "ALIGN_SUM", hours), notes, "Downloads hour by hour"),
-    soft(daily("network/sent_payload_bytes_count", "ALIGN_SUM", hours), notes, "Data hour by hour"),
-    soft(daily("network/active_connections", "ALIGN_MAX", hours), notes, "Connections hour by hour"),
-    soft(daily("network/api_hits_count", "ALIGN_SUM", Object.assign({}, byKind, hours)), notes, "Kinds of request hour by hour")
+    stretch(c, { from: hourEnd - HOURS * HOUR, to: hourEnd, period: 3600 }, 13, notes, "hour by hour"),
+    zoomOf(c, o.zoom, notes)
   ]);
   var ops = {};
   got[10].forEach(function(ts) {
@@ -240,9 +260,20 @@ async function gather(o) {
     sentMonth: sentMonth, stored: newest(got[2]), off: off,
     sentByDay: byDay(got[6]), dataByDay: byDay(got[7]), peakByDay: byDay(got[8], true),
     peakToday: Math.max.apply(null, [0].concat(points(got[9][0]).map(function(p) { return p.v; }))),
-    sentByHour: byHour(got[11]), dataByHour: byHour(got[12]), peakByHour: byHour(got[13], true), opsByHour: opsByHour(got[14]),
-    ops: ops, notes: notes
+    sentByHour: got[11].sent, dataByHour: got[11].data, peakByHour: got[11].peak, opsByHour: got[11].ops,
+    zoom: got[12], ops: ops, notes: notes
   });
+}
+
+/** One hour ("2026-12-15T00", UTC) minute by minute, for a closer look at a heavy one; null when none is asked for. */
+function zoomOf(c, hour, notes) {
+  if (!hour) return Promise.resolve(null);
+  var from = Date.parse(hour + ":00:00Z");
+  if (!/^\d{4}-\d\d-\d\dT\d\d$/.test(hour) || !isFinite(from)) {
+    notes.push("The hour to look at minute by minute should read like 2026-12-15T00 (UTC), not “" + hour + "”");
+    return Promise.resolve(null);
+  }
+  return stretch(c, { from: from, to: from + HOUR, period: 60 }, 16, notes, "minute by minute").then(function(z) { return Object.assign({ hour: hour }, z); });
 }
 
 /**
@@ -325,28 +356,45 @@ function dayRows(d) {
   return lines;
 }
 
-/** An hour's kinds of request, the most frequent first: "rest_get 1,204 · realtime_listen 388". */
-function kinds(ops, most) {
+/** A period's kinds of request, the most frequent first: "rest_get 1,204 · realtime_listen 388". */
+function kinds(ops) {
   return Object.keys(ops || {}).filter(function(k) { return ops[k] > 0; }).sort(function(a, b) { return ops[b] - ops[a]; })
-    .slice(0, most).map(function(k) { return k + " " + count(ops[k]); }).join(" · ");
+    .map(function(k) { return k + " " + count(ops[k]); }).join(" · ");
 }
 
-/** A day's or the last days' hours, the heaviest first. */
-function heaviest(d, day) {
-  return Object.keys(d.sentByHour || {}).filter(function(h) { return d.sentByHour[h] > 0 && (!day || h.slice(0, 10) === day); })
-    .sort(function(a, b) { return d.sentByHour[b] - d.sentByHour[a]; });
+/** The hours (of one day, when given) or minutes that downloaded anything, the heaviest first. */
+function heaviest(sent, day) {
+  return Object.keys(sent || {}).filter(function(h) { return sent[h] > 0 && (!day || h.slice(0, 10) === day); })
+    .sort(function(a, b) { return sent[b] - sent[a]; });
+}
+
+/** A table of periods, the newest first. t: {sent, data, peak, ops}, each keyed by the period. */
+function timeRows(t, keys, head) {
+  var lines = ["| " + head + " | downloaded | of it data | connected | requests |", "|---|---:|---:|---:|---|"];
+  keys.slice().sort().reverse().forEach(function(k) {
+    lines.push("| " + k.replace("T", " ") + (k.length === 13 ? ":00" : "") + " | " + size(t.sent[k]) + " | " + (t.data[k] === undefined ? "?" : size(t.data[k])) + " | " +
+      (t.peak[k] === undefined ? "?" : t.peak[k]) + " | " + (kinds(t.ops[k]) || "?") + " |");
+  });
+  return lines;
 }
 
 function hourRows(d, all) {
-  var top = heaviest(d).slice(0, all ? HOURS : HEAVY).sort().reverse();
+  var top = heaviest(d.sentByHour).slice(0, all ? HOURS : HEAVY);
   if (!top.length) return [];
-  var lines = ["## " + (all ? "Hour by hour" : "The heaviest hours") + ", last " + HOURS / 24 + " days (UTC)", "", "| hour | downloaded | of it data | connected | requests |", "|---|---:|---:|---:|---|"];
-  top.forEach(function(h) {
-    lines.push("| " + h.replace("T", " ") + ":00 | " + size(d.sentByHour[h]) + " | " + (d.dataByHour[h] === undefined ? "?" : size(d.dataByHour[h])) + " | " +
-      (d.peakByHour[h] === undefined ? "?" : d.peakByHour[h]) + " | " + (kinds(d.opsByHour[h], 4) || "?") + " |");
-  });
-  lines.push("", "The hour says what to look at: a workflow run, a merge (the bot restarts) or a deploy at that time. Kinds starting `rest_` come from workflows, tools and the site's plain reads; kinds starting `realtime_` from the bot and open pages.", "");
-  return lines;
+  return ["## " + (all ? "Hour by hour" : "The heaviest hours") + ", last " + HOURS / 24 + " days (UTC)", ""]
+    .concat(timeRows({ sent: d.sentByHour, data: d.dataByHour, peak: d.peakByHour, ops: d.opsByHour }, top, "hour"),
+      ["", "The hour says what to look at: a workflow run, a merge (the bot restarts) or a deploy at that time. Kinds starting `rest_` come from workflows, tools and the site's plain reads; kinds starting `realtime_` from the bot and open pages. For one hour minute by minute, run the workflow with that hour.", ""]);
+}
+
+/** The hour asked for, minute by minute: its heaviest minutes, which say whether it was one big read or many. */
+function zoomRows(d) {
+  var z = d.zoom;
+  if (!z) return [];
+  var top = heaviest(z.sent).slice(0, MINUTES);
+  var total = Object.keys(z.sent).reduce(function(n, k) { return n + z.sent[k]; }, 0);
+  var head = "## " + z.hour.replace("T", " ") + ":00 UTC, minute by minute";
+  if (!top.length) return [head, "", "Google has nothing for that hour (it keeps minutes for 6 weeks).", ""];
+  return [head, "", size(total) + " in the hour; its " + top.length + " heaviest minutes:", ""].concat(timeRows(z, top, "minute"), [""]);
 }
 
 function opRows(d) {
@@ -390,7 +438,7 @@ function problemsOf(d, p, peak, o) {
   if (d.off) problems.push("the database is switched off for going over the free plan");
   problems = problems.concat(downloadProblems(d, p, o));
   if (p.spike) {
-    var at = heaviest(d, p.yesterdayKey).slice(0, 3).sort().map(function(h) { return h.slice(11) + ":00 (" + size(d.sentByHour[h]) + ")"; });
+    var at = heaviest(d.sentByHour, p.yesterdayKey).slice(0, 3).sort().map(function(h) { return h.slice(11) + ":00 (" + size(d.sentByHour[h]) + ")"; });
     problems.push("yesterday downloaded " + size(p.yesterday) + ", " + (p.yesterday / p.usual).toFixed(1) + " times a usual day (" + size(p.usual) + ")" +
       (at.length ? ", most of it in the hours from " + at.join(", ") + " UTC" : ""));
   }
@@ -437,7 +485,7 @@ function report(d, o) {
     "| Heading for, at the last week's pace | " + size(p.heading) + " | " + size(d.sentLimit) + " | " + pct(p.heading, d.sentLimit) + " |",
     "| Stored | " + size(d.stored) + " | " + size(d.storedLimit) + " | " + pct(d.stored, d.storedLimit) + " |",
     "| Most connected at once, last 7 days | " + peak + " | " + count(d.connLimit) + (d.paid ? " (the plan's limit)" : "") + " | " + pct(peak, d.connLimit) + " |", ""];
-  lines = lines.concat(paceLines(d, p), dayRows(d), hourRows(d, allHours), opRows(d));
+  lines = lines.concat(paceLines(d, p), dayRows(d), zoomRows(d), hourRows(d, allHours), opRows(d));
   if (d.notes.length) lines.push("Not read: " + d.notes.join("; ") + ".", "");
   if (problems.length) lines.push("**Needs a look:** " + problems.join("; ") + ". README “staying inside Firebase's free plan” says where to look.", "");
   return { markdown: lines.join("\n") + "\n", problems: problems, pace: p };
@@ -460,7 +508,8 @@ async function main() {
     console.log("::warning::No GCP_MONITOR_KEY secret, so the database's usage can't be read. README “staying inside Firebase's free plan” has the two-minute setup.");
     return;
   }
-  var d = await gather({ key: key, dbUrl: process.env.FIREBASE_DB });
+  var zoom = process.argv.indexOf("--zoom");
+  var d = await gather({ key: key, dbUrl: process.env.FIREBASE_DB, zoom: String(zoom > 0 ? process.argv[zoom + 1] || "" : process.env.ZOOM || "").trim() });
   var out = report(d, {
     warn: Number(process.env.WARN_PERCENT) > 0 ? Number(process.env.WARN_PERCENT) / 100 : undefined,
     budget: Number(process.env.BUDGET_USD) > 0 ? Number(process.env.BUDGET_USD) : 0,
@@ -481,4 +530,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main: main, plan: plan, byHour: byHour, opsByHour: opsByHour, assertion: assertion, namespace: namespace, points: points, byDay: byDay, newest: newest, monthOf: monthOf, pace: pace, report: report, gather: gather, readKey: readKey, size: size };
+module.exports = { main: main, plan: plan, byTime: byTime, opsByTime: opsByTime, assertion: assertion, namespace: namespace, points: points, byDay: byDay, newest: newest, monthOf: monthOf, pace: pace, report: report, gather: gather, readKey: readKey, size: size };

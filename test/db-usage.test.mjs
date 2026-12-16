@@ -45,7 +45,12 @@ function google(metrics, seen = []) {
     seen.push({ name, filter, period: url.searchParams.get("aggregation.alignmentPeriod"), path: url.pathname });
     const answer = metrics[name];
     if (answer instanceof Error) return Response.json({ error: { message: answer.message } }, { status: 403 });
-    const hourly = url.searchParams.get("aggregation.alignmentPeriod") === "3600s";
+    const period = url.searchParams.get("aggregation.alignmentPeriod");
+    if (period === "60s") {
+      const zoom = metrics.minutes && metrics.minutes[name];
+      return Response.json({ timeSeries: (zoom || []).map((s) => (Array.isArray(s) ? { points: s } : s)) });
+    }
+    const hourly = period === "3600s";
     // a plain answer is the day-by-day (or newest) one: asked by the hour, it has nothing
     const list = typeof answer === "function" ? answer(hourly) : hourly ? [] : answer;
     return Response.json({ timeSeries: (list || []).map((s) => (Array.isArray(s) ? { points: s } : s)) });
@@ -248,6 +253,7 @@ test("database usage: a heavy day says at which hours, and the heaviest hours li
   assert.deepEqual(r.problems, ["yesterday downloaded 700 MB, 4.7 times a usual day (150 MB), most of it in the hours from 09:00 (30.0 MB), 14:00 (410 MB), 15:00 (220 MB) UTC"]);
   assert.match(r.markdown, /## The heaviest hours, last 3 days \(UTC\)/);
   assert.match(r.markdown, /\| 2026-12-13 14:00 \| 410 MB \| 400 MB \| 12 \| rest_get 1,204 · realtime_listen 388 \|/);
+  assert.doesNotMatch(r.markdown, /minute by minute\n/, "no hour was asked for");
   assert.match(r.markdown, /\| 2026-12-13 15:00 \| 220 MB \| 215 MB \| 14 \| realtime_listen 5,120 · rest_get 3 \|/);
   assert.match(r.markdown, /\| 2026-12-12 03:00 \| 4\.0 MB \| \? \| \? \| \? \|/);
   const rows = r.markdown.split("\n").filter((l) => /^\| 2026-12-1\d \d\d:00 /.test(l)).map((l) => l.slice(2, 18));
@@ -270,6 +276,39 @@ test("database usage: a heavy day says at which hours, and the heaviest hours li
   r = usage.report(await usage.gather({ key: KEY, fetchFn: google({ ...QUIET, "network/sent_bytes_count": [days([...Array(19).fill(150 * MB), 700 * MB])] }), now: NOW }));
   assert.deepEqual(r.problems, ["yesterday downloaded 700 MB, 4.7 times a usual day (150 MB)"]);
   assert.doesNotMatch(r.markdown, /heaviest hours/);
+});
+
+test("database usage: one hour minute by minute, to tell one big read from many", async () => {
+  /** Minute-aligned points: { "00:07": bytes } of 2026-12-13T14. */
+  const minutes = (by) => Object.entries(by).map(([m, v]) => ({ interval: { endTime: new Date(Date.parse("2026-12-13T14:" + m.slice(3) + ":00Z") + 60000).toISOString() }, value: int(v) }));
+  const zoomed = {
+    ...PAID,
+    minutes: {
+      "network/sent_bytes_count": [minutes({ "14:07": 380 * MB, "14:08": 25 * MB, "14:40": 2 * MB, "14:41": 0 })],
+      "network/sent_payload_bytes_count": [minutes({ "14:07": 379 * MB, "14:08": 24 * MB })],
+      "network/active_connections": [minutes({ "14:07": 9 })],
+      "network/api_hits_count": [
+        { metric: { labels: { operation_type: "rest_get" } }, points: minutes({ "14:07": 1 }) },
+        { metric: { labels: { operation_type: "realtime_listen" } }, points: minutes({ "14:07": 212, "14:08": 40 }) }
+      ]
+    }
+  };
+  const seen = [];
+  const d = await usage.gather({ key: KEY, fetchFn: google(zoomed, seen), now: NOW, zoom: "2026-12-13T14" });
+  assert.equal(seen.filter((a) => a.period === "60s").length, 4, "the hour's four counters by the minute");
+  assert.equal(d.zoom.sent["2026-12-13T14:07"], 380 * MB);
+  const r = usage.report(d);
+  assert.match(r.markdown, /## 2026-12-13 14:00 UTC, minute by minute\n\n407 MB in the hour; its 3 heaviest minutes:/);
+  assert.match(r.markdown, /\| 2026-12-13 14:07 \| 380 MB \| 379 MB \| 9 \| realtime_listen 212 · rest_get 1 \|/);
+  assert.match(r.markdown, /\| 2026-12-13 14:40 \| 2\.0 MB \| \? \| \? \| \? \|/);
+  assert.doesNotMatch(r.markdown, /2026-12-13 14:41/, "a minute with nothing isn't a row");
+
+  // an hour Google has nothing for, and one that isn't an hour
+  let none = usage.report(await usage.gather({ key: KEY, fetchFn: google(PAID), now: NOW, zoom: "2026-10-01T05" }));
+  assert.match(none.markdown, /## 2026-10-01 05:00 UTC, minute by minute\n\nGoogle has nothing for that hour/);
+  none = usage.report(await usage.gather({ key: KEY, fetchFn: google(PAID, seen.splice(0) && seen), now: NOW, zoom: "yesterday 3pm" }));
+  assert.match(none.markdown, /Not read: The hour to look at minute by minute should read like 2026-12-15T00 \(UTC\), not “yesterday 3pm”\./);
+  assert.equal(seen.filter((a) => a.period === "60s").length, 0);
 });
 
 test("database usage: a counter that can't be read is said, the month's own figure missing fails", async () => {
