@@ -2091,3 +2091,27 @@ test("a library publish writes the pages' fingerprints before the pages", async 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the room's database client: a write asks for no answer, so what it sent isn't downloaded back", async () => {
+  const fb = require("../tools/history/firebase.js");
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, opts) => {
+    url = new URL(url);
+    if (url.hostname === "identitytoolkit.googleapis.com") return Response.json({ idToken: "a." + Buffer.from(JSON.stringify({ user_id: "bot" })).toString("base64url") + ".c", refreshToken: "r", expiresIn: "3600" });
+    asked.push({ method: (opts && opts.method) || "GET", path: url.pathname, print: url.searchParams.get("print"), shallow: url.searchParams.get("shallow"), body: opts && opts.body });
+    // as the database answers: nothing for a silent write, the value for a read
+    if (url.searchParams.get("print") === "silent") return new Response(null, { status: 204 });
+    return Response.json(url.searchParams.get("shallow") ? { a: true, b: true } : { plays: 3 });
+  };
+  try {
+    const c = fb.client({ FIREBASE_DB: "https://room.example/", FIREBASE_KEY: "k", FIRETABLE_USER: "bot@room.example", FIRETABLE_PASS: "p" });
+    assert.equal(await c.update({ "globalSongs/t1/plays": 3, "globalNameRefs/poolside/st1": true }), null, "nothing comes back");
+    assert.deepEqual(await c.get("globalSongs/t1"), { plays: 3 });
+    assert.deepEqual(await c.keys("countdown/years"), ["a", "b"]);
+    assert.deepEqual(asked.map((a) => [a.method, a.path, a.print]), [["PATCH", "/.json", "silent"], ["GET", "/globalSongs/t1.json", null], ["GET", "/countdown/years.json", null]]);
+    assert.deepEqual(JSON.parse(asked[0].body), { "globalSongs/t1/plays": 3, "globalNameRefs/poolside/st1": true });
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
