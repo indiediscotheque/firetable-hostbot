@@ -1437,16 +1437,26 @@ test("site health: an error that keeps arriving after its script was replaced is
   const H = 3600000, replaced = Date.UTC(2026, 11, 14, 23, 11), now = Date.UTC(2026, 11, 16, 17);
   const group = (times) => health.groupErrors(Object.fromEntries(times.map((t, i) => ["e" + i, { m: "boom", f: "js/firetable.js?v=86c4b27b44", l: 2, c: 119, at: t }])))[0];
   const every3h = Array.from({ length: 12 }, (x, i) => replaced + (i + 1) * 3 * H);
-  assert.equal(health.arrivingSince(group(every3h), replaced, now), 12);
-  assert.equal(health.arrivingSince(group(every3h.slice(0, 9)), replaced, now), 0, "a few: tabs left open since before the change");
-  assert.equal(health.arrivingSince(group(every3h.map((t) => t - 40 * H)), replaced, now), 0, "from before the change: the version that was replaced");
-  assert.equal(health.arrivingSince(group(every3h), replaced, now + 72 * H), 0, "none for two days: it stopped");
-  assert.equal(health.arrivingSince(group(every3h), null, now), 0, "the server doesn't say when: no telling");
+  assert.deepEqual(health.arrivingSince(group(every3h), replaced, now), { n: 12, going: true });
+  assert.deepEqual(health.arrivingSince(group(every3h.slice(0, 9)), replaced, now), { n: 0, going: false }, "a few: tabs left open since before the change");
+  assert.deepEqual(health.arrivingSince(group(every3h.map((t) => t - 40 * H)), replaced, now), { n: 0, going: false }, "from before the change: the version that was replaced");
+  assert.deepEqual(health.arrivingSince(group(every3h), replaced, now + 72 * H), { n: 12, going: false }, "none for three days: it stopped");
+  assert.deepEqual(health.arrivingSince(group(every3h), null, now), { n: 0, going: false }, "the server doesn't say when: no telling");
+  // how long quiet counts as stopped goes by how often it came: 78 in 29 hours (one every 23 minutes), then nothing for 12 hours
+  const dense = Array.from({ length: 78 }, (x, i) => replaced + 2 * H + 60000 + i * 23 * 60000);
+  assert.deepEqual(health.arrivingSince(group(dense), replaced, dense[77] + 5 * H), { n: 78, going: true }, "five hours without one: could be the night");
+  assert.deepEqual(health.arrivingSince(group(dense), replaced, dense[77] + 12 * H), { n: 78, going: false }, "twelve hours without one: over");
+  // one every 3 hours is still going after a quiet day (30 hours' grace), not after two
+  assert.equal(health.arrivingSince(group(every3h), replaced, every3h[11] + 24 * H).going, true);
+  assert.equal(health.arrivingSince(group(every3h), replaced, every3h[11] + 31 * H).going, false);
 
   const errors = Object.fromEntries(every3h.map((t, i) => ["e" + i, { m: "boom", f: "js/firetable.js?v=86c4b27b44", l: 2, c: 119, b: "Chrome 154 / Windows", p: "/music/artists", at: t }]));
   const r = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: true, arriving: 12 }) });
   assert.deepEqual(r.problems, ["12× boom (12× since its script was replaced: are pages older than the script being served?)"]);
   assert.match(r.markdown, /\| 12 \| boom \| js\/firetable\.js \| \*\*replaced, yet 12× since\*\*: pages older than the script\? \| 12-16 \|/);
+  const over = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: false, arriving: 0, arrived: 12 }) });
+  assert.deepEqual(over.problems, [], "it stopped: said, not a problem");
+  assert.match(over.markdown, /\| no, since replaced \(12× came after it was, from pages older than the script; stopped 12-16\) \|/);
 
   // the live copy: its source map while it's the version reported, and when it last changed either way
   const realFetch = globalThis.fetch;
@@ -1463,6 +1473,69 @@ test("site health: an error that keeps arriving after its script was replaced is
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("site health: a site that doesn't answer is asked again, and a script that couldn't be read is no verdict, never 'replaced'", async () => {
+  const realFetch = globalThis.fetch;
+  const code = "var a=1;\n//# sourceMappingURL=chat.js.map?v=1";
+  const v = (await import("node:crypto")).createHash("sha256").update(code).digest("hex").slice(0, 10);
+  let asked = [], refuse = 0;
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    if (refuse > 0) { refuse--; throw new TypeError("fetch failed"); }
+    return /\.map/.test(String(url)) ? Response.json({ mappings: "AAAA", sources: ["../js/chat.js"] }) : new Response(code);
+  };
+  try {
+    // the host's firewall refuses the first two tries: the third reads it
+    refuse = 2;
+    let cache = { state: { pause: 0 } };
+    let copy = await health.liveCopy("https://room.example/", "js/chat.js", v, cache);
+    assert.equal(copy.same, true);
+    assert.deepEqual(copy.map.sources, ["../js/chat.js"]);
+    assert.equal(asked.filter((u) => /chat\.js$/.test(u)).length, 3);
+    assert.equal(cache.state.down, undefined);
+
+    // no answer at all: unread (not "replaced"), and the next script gets one try, not four more
+    refuse = Infinity;
+    asked = [];
+    cache = { state: { pause: 0 } };
+    copy = await health.liveCopy("https://room.example/", "js/chat.js", v, cache);
+    assert.deepEqual(copy, { map: null, modified: null, unread: true });
+    assert.equal(asked.length, 4);
+    const next = await health.liveCopy("https://room.example/", "js/ui.js", "0123456789", cache);
+    assert.equal(next.unread, true);
+    assert.equal(asked.length, 5);
+
+    // the same version live, its map unreadable: still live
+    refuse = 0;
+    globalThis.fetch = async (url) => (/\.map/.test(String(url)) ? new Response("no", { status: 404 }) : new Response(code));
+    copy = await health.liveCopy("https://room.example/", "js/chat.js", v, { state: { pause: 0 } });
+    assert.equal(copy.same, true);
+    assert.equal(copy.map, null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  const errors = {
+    a: { m: "boom", f: "js/chat.js?v=0123456789", l: 1, c: 50, b: "Chrome 158 / Windows", p: "/#live", at: Date.UTC(2026, 11, 16) },
+    b: { m: "other", f: "js/ui.js?v=aaaaaaaaaa", l: 1, c: 9, b: "Safari 27 / iOS", p: "/#live", at: Date.UTC(2026, 11, 15) }
+  };
+  const unread = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: false, unread: true }) });
+  assert.deepEqual(unread.problems, []);
+  assert.deepEqual(unread.unchecked, ["1× boom", "1× other"]);
+  assert.match(unread.markdown, /\| 1 \| boom \| js\/chat\.js \| \*\*couldn't check\*\*: the site didn't answer \| 12-16 \|/);
+  assert.match(unread.markdown, /\*\*Couldn't check 2 of these:\*\* the site didn't answer this machine/);
+  assert.equal(health.exitCode(unread), 75, "no verdict: the workflow runs it again on another machine");
+  // one that could be read and is live: the site needs a look, whatever else couldn't be checked
+  const mixed = await health.report({ errors, vitals: {}, days: 7, live: async (g) => (g.m === "boom" ? { where: g.path, live: true } : { where: g.path, live: false, unread: true }) });
+  assert.equal(health.exitCode(mixed), 1);
+  const fine = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: false }) });
+  assert.deepEqual(fine.unchecked, []);
+  assert.equal(health.exitCode(fine), 0);
+  // old browsers' errors and scripts that didn't load need no look at the site
+  const none = await health.report({ errors: { a: { m: "A script didn't load", f: "js/chat.js?v=0123456789", at: 1 }, b: { m: health.TOO_OLD + ": x", f: "js/helpers.js?v=0123456789", b: "Chrome 57 / Android", at: 2 } }, vitals: {}, days: 7,
+    live: async () => { throw new Error("not asked"); } });
+  assert.equal(health.exitCode(none), 0);
 });
 
 test("site health: a paint is timed on pages that were looked at; older reports of unseen tabs are left out, and the spread says which", async () => {
