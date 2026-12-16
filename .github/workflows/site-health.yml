@@ -35,7 +35,9 @@ on:
 
 concurrency:
   group: site-health
-  cancel-in-progress: true
+  # false: a run that hands itself to another machine finishes first (true had
+  # the next run cancel the one that started it, in its last second)
+  cancel-in-progress: false
 
 permissions:
   contents: read
