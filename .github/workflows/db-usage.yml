@@ -1,20 +1,25 @@
-# Database usage: how much of Firebase's free plan the room has used, read
+# Database usage: how much of Firebase's free amounts the room has used, read
 # from Google's own counters (tools/db-usage.js): this month's downloads
-# against the 10 GB limit and where the month is heading at the last week's
-# pace, what's stored against 1 GB, and the most connections at once against
-# 100. Past the download or storage limit Firebase switches the database off
-# until the month ends, so this says so weeks earlier. The report (with each
-# day's downloads) is on the run's summary page. The run fails, so GitHub
-# emails, when it needs a look: the month is heading past 85% of the limit,
-# a day downloaded several times what days usually do, storage or connections
-# are past 80% of theirs, or the database is switched off.
-# Every day, and by hand: Actions → Database usage → Run workflow.
+# against the free 10 GB and where the month is heading at the last week's
+# pace, what's stored against 1 GB, and the most connections at once. On the
+# free plan Firebase switches the database off past the download or storage
+# limit until the month ends; on pay as you go (which the report says when
+# Google reports no limit) what's over is billed, $1 a GB downloaded. The
+# report (each day's downloads, and the heaviest hours with the kinds of
+# request made in them) is on the run's summary page. The run fails, so GitHub
+# emails, when it needs a look: the month is heading past 85% of the free
+# amount (on pay as you go, once it's past: while the last week's days would
+# still overrun a month), a day downloaded several times what days usually do,
+# storage or connections are past 80% of theirs, or the database is switched off.
+# Every day, and by hand: Actions → Database usage → Run workflow ("Every
+# hour" lists all 72 hours of the last 3 days, to find what a heavy day was).
 # Needs the repository secret GCP_MONITOR_KEY: the JSON key of a Google
 # service account with the "Monitoring Viewer" role only (README "staying
 # inside Firebase's free plan" has the setup; it can't read or write the database),
 # and FIREBASE_DB (already set for the Play history workflow) to name the
 # database. Without the key the run passes with a warning. The repository
-# variable USAGE_WARN_PERCENT moves the 85.
+# variable USAGE_WARN_PERCENT moves the 85; USAGE_BUDGET_USD (pay as you go
+# only) is the dollars a month you accept paying before the run fails.
 # GitHub pauses scheduled workflows after 60 days without a commit to the
 # repository; Actions → Database usage → Enable workflow starts it again.
 
@@ -26,9 +31,13 @@ on:
   workflow_dispatch:
     inputs:
       warn:
-        description: "Fail when the month heads past this percent of the download limit"
+        description: "Fail when the month heads past this percent of the free downloads"
         type: number
         default: 85
+      hours:
+        description: "Every hour of the last 3 days, not only the heaviest"
+        type: boolean
+        default: false
 
 concurrency:
   group: db-usage
@@ -45,6 +54,8 @@ jobs:
       GCP_MONITOR_KEY: ${{ secrets.GCP_MONITOR_KEY }}
       FIREBASE_DB: ${{ secrets.FIREBASE_DB }}
       WARN_PERCENT: ${{ inputs.warn || vars.USAGE_WARN_PERCENT || 85 }}
+      BUDGET_USD: ${{ vars.USAGE_BUDGET_USD }}
+      HOURS: ${{ inputs.hours && 'all' || '' }}
     steps:
       - uses: actions/checkout@v7
         with:

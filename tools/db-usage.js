@@ -1,23 +1,32 @@
 #!/usr/bin/env node
-// Database usage: how much of Firebase's free plan the room has used, from
+// Database usage: how much of Firebase's free amounts the room has used, from
 // Google's own counters (Cloud Monitoring, the figures the Firebase console's
-// Usage tab draws). The free plan gives the database 10 GB of downloads a
-// month, 1 GB stored and 100 connections at once; past the first two the
-// database is switched off until the month ends, and the 101st connection is
-// refused.
-//   - this month's downloads against the limit, and where the month is
-//     heading at the last week's pace
-//   - what's stored against its limit
+// Usage tab draws). 10 GB of downloads a month and 1 GB stored are free. On
+// the free plan (Spark) the database is switched off past either until the
+// month ends, and the 101st connection at once is refused. On pay as you go
+// (Blaze) nothing is switched off and what's over is billed: $1 a GB
+// downloaded, $5 a GB stored. Which plan it is comes from the limit Google
+// reports (none on pay as you go).
+//   - this month's downloads against the free amount, where the month is
+//     heading at the last week's pace, and on pay as you go what that costs
+//   - what's stored against its free amount
 //   - the most connections at once, day by day
 //   - downloads day by day (how much was data, how much was connections
-//     opening), and what kinds of request were made
+//     opening), the heaviest hours of the last 3 days with the kinds of
+//     request made in each, and the week's kinds of request
 // Prints Markdown (and writes it to the GitHub job summary). Exits 1 when it
-// needs a look: the month is heading past WARN_PERCENT of the limit (default
-// 85), a day downloaded several times what days usually do, storage or
-// connections are near their limit, or the database is switched off.
+// needs a look: the month is heading past WARN_PERCENT of the free amount
+// (default 85), a day downloaded several times what days usually do (it says
+// at which hours), storage or connections are near their limit, or the
+// database is switched off. On pay as you go, once the month is past the free
+// amount it's the pace that counts: the run fails while the last week's days
+// would overrun a month, not for what's already spent. BUDGET_USD (dollars a
+// month you accept paying) moves that line.
 // Run by .github/workflows/db-usage.yml; by hand:
 //   node tools/db-usage.js      (needs GCP_MONITOR_KEY, and FIREBASE_DB from
 //                                the bot's .env to name the database)
+//   node tools/db-usage.js --hours   every hour of the last 3 days, not only
+//                                the heaviest (HOURS=all in the workflow)
 // GCP_MONITOR_KEY is the JSON key of a Google service account that has the
 // "Monitoring Viewer" role and nothing else: it can read these counters and
 // can't read or write the database (README "staying inside Firebase's free plan").
@@ -26,8 +35,16 @@ var crypto = require("crypto");
 var fs = require("fs");
 
 var GB = 1024 * 1024 * 1024;
-var DAY = 24 * 60 * 60 * 1000;
+var HOUR = 60 * 60 * 1000;
+var DAY = 24 * HOUR;
 var FREE = { sent: 10 * GB, stored: 1 * GB, connections: 100 };
+// Pay as you go (Blaze): the same amounts are free, and past them it's
+// dollars a GB. Google reports such a database's limits as the largest number
+// it can hold (2^63), which is how the plan is told.
+var PAID = { sent: 1, stored: 5, connections: 200000 };
+var NO_LIMIT = 1e15;
+var HOURS = 72;        // hour by hour this far back…
+var HEAVY = 12;        // …of which the heaviest are shown
 var NEAR = 0.8;        // of storage or connections: time to look
 var SPIKE = 3;         // a day this many times the usual day…
 var SPIKE_MIN = FREE.sent / 30; // …and over an even day's share of the month
@@ -136,6 +153,35 @@ function byDay(list, pickMax) {
   return days;
 }
 
+function hourOf(at) { return new Date(at - 1).toISOString().slice(0, 13); }
+
+/** { "2026-12-13T14": value } from hour-aligned points (the hour that ended at 15:00 is 14). */
+function byHour(list, pickMax) {
+  var hours = {};
+  (list || []).forEach(function(ts) {
+    points(ts).forEach(function(p) {
+      var h = hourOf(p.at);
+      hours[h] = pickMax ? Math.max(hours[h] || 0, p.v) : (hours[h] || 0) + p.v;
+    });
+  });
+  return hours;
+}
+
+function kindOf(ts) { return (ts.metric && ts.metric.labels && ts.metric.labels.operation_type) || "other"; }
+
+/** { "2026-12-13T14": { rest_get: 120, … } } from series kept apart by kind of request. */
+function opsByHour(list) {
+  var hours = {};
+  (list || []).forEach(function(ts) {
+    var kind = kindOf(ts);
+    points(ts).forEach(function(p) {
+      var h = hours[hourOf(p.at)] = hours[hourOf(p.at)] || {};
+      h[kind] = (h[kind] || 0) + p.v;
+    });
+  });
+  return hours;
+}
+
 /** A metric that may not be there (a new project has no points yet): [] instead of failing. */
 function soft(p, notes, what) {
   return p.catch(function(e) { notes.push(what + " couldn't be read (" + e.message + ")"); return []; });
@@ -152,12 +198,15 @@ async function gather(o) {
   var midnight = Math.floor(now / DAY) * DAY; // UTC: whole days line up however Google anchors its periods
   var span = { from: midnight - (o.days || 30) * DAY, to: midnight };
   var week = { from: midnight - 7 * DAY, to: midnight };
+  var hourEnd = Math.floor(now / HOUR) * HOUR;
+  var hours = { from: hourEnd - HOURS * HOUR, to: hourEnd, period: 3600 };
+  var byKind = { by: "metric.labels.operation_type" };
   var notes = [];
   var daily = function(name, align, q) { return series(c, name, Object.assign({ align: align }, q || span)); };
   // the one figure the rest hangs on: read first, and it fails loudly. A
   // database Google files under another name than its address's (the free
   // plan has one database a project) is asked for without the name.
-  var recent = { from: now - 6 * 60 * 60 * 1000, to: now };
+  var recent = { from: now - 6 * HOUR, to: now };
   var month = await series(c, "network/monthly_sent", recent);
   if (!month.length && c.ns) {
     c.ns = "";
@@ -174,21 +223,40 @@ async function gather(o) {
     soft(daily("network/sent_payload_bytes_count", "ALIGN_SUM"), notes, "Data day by day"),
     soft(daily("network/active_connections", "ALIGN_MAX"), notes, "Connections day by day"),
     soft(daily("network/active_connections", "ALIGN_MAX", { from: now - DAY, to: now, period: 3600 }), notes, "Today's connections"),
-    soft(daily("network/api_hits_count", "ALIGN_SUM", Object.assign({ by: "metric.labels.operation_type", period: 7 * 86400 }, week)), notes, "Kinds of request")
+    soft(daily("network/api_hits_count", "ALIGN_SUM", Object.assign({ period: 7 * 86400 }, byKind, week)), notes, "Kinds of request"),
+    soft(daily("network/sent_bytes_count", "ALIGN_SUM", hours), notes, "Downloads hour by hour"),
+    soft(daily("network/sent_payload_bytes_count", "ALIGN_SUM", hours), notes, "Data hour by hour"),
+    soft(daily("network/active_connections", "ALIGN_MAX", hours), notes, "Connections hour by hour"),
+    soft(daily("network/api_hits_count", "ALIGN_SUM", Object.assign({}, byKind, hours)), notes, "Kinds of request hour by hour")
   ]);
   var ops = {};
   got[10].forEach(function(ts) {
-    var kind = (ts.metric && ts.metric.labels && ts.metric.labels.operation_type) || "other";
-    ops[kind] = (ops[kind] || 0) + points(ts).reduce(function(n, p) { return n + p.v; }, 0);
+    ops[kindOf(ts)] = (ops[kindOf(ts)] || 0) + points(ts).reduce(function(n, p) { return n + p.v; }, 0);
   });
-  return {
+  var sentMonth = newest(got[0]);
+  var off = newest(got[4]) === true || newest(got[5]) === true;
+  return Object.assign(plan(newest(got[1]), newest(got[3]), sentMonth, off), {
     now: now, database: c.ns || c.project,
-    sentMonth: newest(got[0]), sentLimit: newest(got[1]) || FREE.sent,
-    stored: newest(got[2]), storedLimit: newest(got[3]) || FREE.stored,
-    off: newest(got[4]) === true || newest(got[5]) === true,
+    sentMonth: sentMonth, stored: newest(got[2]), off: off,
     sentByDay: byDay(got[6]), dataByDay: byDay(got[7]), peakByDay: byDay(got[8], true),
     peakToday: Math.max.apply(null, [0].concat(points(got[9][0]).map(function(p) { return p.v; }))),
+    sentByHour: byHour(got[11]), dataByHour: byHour(got[12]), peakByHour: byHour(got[13], true), opsByHour: opsByHour(got[14]),
     ops: ops, notes: notes
+  });
+}
+
+/**
+ * Which plan, from the limits Google reports: none (2^63) is pay as you go,
+ * and so is a database still on past the free amount. The limits the report
+ * measures against are the free amounts either way.
+ */
+function plan(sentLimit, storedLimit, sentMonth, off) {
+  var paid = sentLimit >= NO_LIMIT || storedLimit >= NO_LIMIT || (!sentLimit && !off && sentMonth > FREE.sent);
+  return {
+    paid: paid,
+    sentLimit: !paid && sentLimit || FREE.sent,
+    storedLimit: !paid && storedLimit || FREE.stored,
+    connLimit: paid ? PAID.connections : FREE.connections
   };
 }
 
@@ -225,7 +293,7 @@ function pace(d) {
   return {
     month: m, perDay: perDay, heading: sent + perDay * m.left,
     mayUse: m.left > 0 ? Math.max(0, d.sentLimit - sent) / m.left : 0,
-    yesterday: yesterday, usual: usual,
+    yesterday: yesterday, yesterdayKey: days[days.length - 1] || "", usual: usual,
     spike: usual > 0 && yesterday > SPIKE * usual && yesterday > SPIKE_MIN
   };
 }
@@ -238,6 +306,10 @@ function size(n) {
   return Math.round(n / 1024) + " KB";
 }
 function pct(n, of) { return of > 0 && n !== null && isFinite(n) ? Math.round(n / of * 100) + "%" : "?"; }
+function money(n) { return "$" + n.toFixed(2); }
+function count(n) { return Math.round(n).toLocaleString("en-US"); }
+/** What a month's downloads cost on pay as you go: past the free amount, a dollar a GB. */
+function bill(bytes) { return Math.max(0, (bytes || 0) - FREE.sent) / GB * PAID.sent; }
 
 function dayRows(d) {
   var lines = ["## Day by day (UTC)", "", "| day | downloaded | of it data | connections and encryption | most connected at once |", "|---|---:|---:|---:|---:|"];
@@ -253,41 +325,119 @@ function dayRows(d) {
   return lines;
 }
 
+/** An hour's kinds of request, the most frequent first: "rest_get 1,204 · realtime_listen 388". */
+function kinds(ops, most) {
+  return Object.keys(ops || {}).filter(function(k) { return ops[k] > 0; }).sort(function(a, b) { return ops[b] - ops[a]; })
+    .slice(0, most).map(function(k) { return k + " " + count(ops[k]); }).join(" · ");
+}
+
+/** A day's or the last days' hours, the heaviest first. */
+function heaviest(d, day) {
+  return Object.keys(d.sentByHour || {}).filter(function(h) { return d.sentByHour[h] > 0 && (!day || h.slice(0, 10) === day); })
+    .sort(function(a, b) { return d.sentByHour[b] - d.sentByHour[a]; });
+}
+
+function hourRows(d, all) {
+  var top = heaviest(d).slice(0, all ? HOURS : HEAVY).sort().reverse();
+  if (!top.length) return [];
+  var lines = ["## " + (all ? "Hour by hour" : "The heaviest hours") + ", last " + HOURS / 24 + " days (UTC)", "", "| hour | downloaded | of it data | connected | requests |", "|---|---:|---:|---:|---|"];
+  top.forEach(function(h) {
+    lines.push("| " + h.replace("T", " ") + ":00 | " + size(d.sentByHour[h]) + " | " + (d.dataByHour[h] === undefined ? "?" : size(d.dataByHour[h])) + " | " +
+      (d.peakByHour[h] === undefined ? "?" : d.peakByHour[h]) + " | " + (kinds(d.opsByHour[h], 4) || "?") + " |");
+  });
+  lines.push("", "The hour says what to look at: a workflow run, a merge (the bot restarts) or a deploy at that time. Kinds starting `rest_` come from workflows, tools and the site's plain reads; kinds starting `realtime_` from the bot and open pages.", "");
+  return lines;
+}
+
 function opRows(d) {
-  var kinds = Object.keys(d.ops).sort(function(a, b) { return d.ops[b] - d.ops[a]; });
-  if (!kinds.length) return [];
+  var names = Object.keys(d.ops).sort(function(a, b) { return d.ops[b] - d.ops[a]; });
+  if (!names.length) return [];
   var lines = ["## Kinds of request, the last 7 days", "", "| kind | times |", "|---|---:|"];
-  kinds.slice(0, 15).forEach(function(k) { lines.push("| " + k + " | " + Math.round(d.ops[k]).toLocaleString("en-US") + " |"); });
+  names.slice(0, 15).forEach(function(k) { lines.push("| " + k + " | " + count(d.ops[k]) + " |"); });
   lines.push("");
   return lines;
 }
 
 /**
- * The report and whether the database needs a look.
+ * Whether the month's downloads need a look. On the free plan the limit is
+ * where the database is switched off. On pay as you go nothing is switched
+ * off: before the free amount is used up it's where the month is heading, and
+ * after it (what's spent is spent) whether the last week's days would overrun
+ * a month.
  * @param {Object} d - gather()'s answer
- * @param {{warn?: number}} [o] - warn: the share of the download limit the month may head for (0.85)
+ * @param {Object} p - pace()'s answer
+ * @param {{warn: number, budget: number}} o - budget: dollars a month accepted on pay as you go
  */
-function report(d, o) {
-  var warn = (o && o.warn) || 0.85;
-  var p = pace(d);
-  var peak = Math.max.apply(null, [d.peakToday || 0].concat(Object.keys(d.peakByDay).sort().slice(-7).map(function(k) { return d.peakByDay[k]; })));
+function downloadProblems(d, p, o) {
+  if (d.sentMonth === null) return ["Google returned no figure for this month's downloads"];
+  if (!d.paid) {
+    if (d.sentMonth >= o.warn * d.sentLimit) return [size(d.sentMonth) + " of " + size(d.sentLimit) + " downloaded already"];
+    if (p.heading >= o.warn * d.sentLimit) return ["heading for " + size(p.heading) + " of " + size(d.sentLimit) + " this month at " + size(p.perDay) + " a day"];
+    return [];
+  }
+  var allow = FREE.sent + o.budget / PAID.sent * GB;
+  if (d.sentMonth < allow) {
+    return p.heading >= o.warn * allow
+      ? ["heading for " + size(p.heading) + " this month at " + size(p.perDay) + " a day: past the free " + size(FREE.sent) + " it's billed, about " + money(bill(p.heading))] : [];
+  }
+  return p.perDay * p.month.days >= o.warn * allow
+    ? [size(d.sentMonth - FREE.sent) + " past the free " + size(FREE.sent) + " already (about " + money(bill(d.sentMonth)) + "), and still downloading " + size(p.perDay) + " a day: heading for " + size(p.heading) + ", about " + money(bill(p.heading))] : [];
+}
+
+/** Everything that needs a look, in words. */
+function problemsOf(d, p, peak, o) {
   var problems = [];
   if (d.off) problems.push("the database is switched off for going over the free plan");
-  if (d.sentMonth === null) problems.push("Google returned no figure for this month's downloads");
-  else if (d.sentMonth >= warn * d.sentLimit) problems.push(size(d.sentMonth) + " of " + size(d.sentLimit) + " downloaded already");
-  else if (p.heading >= warn * d.sentLimit) problems.push("heading for " + size(p.heading) + " of " + size(d.sentLimit) + " this month at " + size(p.perDay) + " a day");
-  if (p.spike) problems.push("yesterday downloaded " + size(p.yesterday) + ", " + (p.yesterday / p.usual).toFixed(1) + " times a usual day (" + size(p.usual) + ")");
-  if (d.stored !== null && d.stored >= NEAR * d.storedLimit) problems.push(size(d.stored) + " of " + size(d.storedLimit) + " stored");
-  if (peak >= NEAR * FREE.connections) problems.push(peak + " connections at once (the 101st is refused)");
+  problems = problems.concat(downloadProblems(d, p, o));
+  if (p.spike) {
+    var at = heaviest(d, p.yesterdayKey).slice(0, 3).sort().map(function(h) { return h.slice(11) + ":00 (" + size(d.sentByHour[h]) + ")"; });
+    problems.push("yesterday downloaded " + size(p.yesterday) + ", " + (p.yesterday / p.usual).toFixed(1) + " times a usual day (" + size(p.usual) + ")" +
+      (at.length ? ", most of it in the hours from " + at.join(", ") + " UTC" : ""));
+  }
+  if (d.stored !== null && d.stored >= NEAR * d.storedLimit) {
+    problems.push(size(d.stored) + " of " + (d.paid ? "the free " : "") + size(d.storedLimit) + " stored" + (d.paid ? " (past it, " + money(PAID.stored) + " a GB a month)" : ""));
+  }
+  if (peak >= NEAR * d.connLimit) problems.push(peak + " connections at once (the " + count(d.connLimit + 1) + "st is refused)");
+  return problems;
+}
 
+/** The lines under the table: the plan, the pace, and what a day may use. */
+function paceLines(d, p) {
+  var left = p.month.left.toFixed(1) + " days of " + p.month.name + " left";
+  var even = size(FREE.sent / p.month.days);
+  if (!d.paid) {
+    return ["The last week averaged " + size(p.perDay) + " a day. With " + left + ", a day may use " + size(p.mayUse) + " and stay inside the limit.", ""];
+  }
+  var storedBill = Math.max(0, (d.stored || 0) - FREE.stored) / GB * PAID.stored;
+  return ["**Pay as you go.** Google reports no limit for this database, so the project is on Firebase's pay-as-you-go plan (Blaze): nothing is switched off past the free amounts, and what's over is billed, " +
+    money(PAID.sent) + " a GB downloaded and " + money(PAID.stored) + " a GB stored a month. Billed so far this month: about " + money(bill(d.sentMonth) + storedBill) +
+    "; at the last week's pace the month ends near " + money(bill(p.heading) + storedBill) + ". The Firebase console's Usage and billing page has the plan and the bill itself.", "",
+  "The last week averaged " + size(p.perDay) + " a day; " + even + " a day keeps a month inside the free amount. With " + left + ", " +
+    (d.sentMonth < FREE.sent ? "a day may use " + size(p.mayUse) + " and stay inside it." : "the free amount is used up: each GB from here is about " + money(PAID.sent) + "."), ""];
+}
+
+/**
+ * The report and whether the database needs a look.
+ * @param {Object} d - gather()'s answer
+ * @param {{warn?: number, budget?: number, hours?: boolean}} [o] - warn: the
+ *   share of the free amount the month may head for (0.85); budget: on pay as
+ *   you go, dollars a month accepted before the pace counts as a problem (0);
+ *   hours: every hour of the last 3 days, not only the heaviest
+ */
+function report(d, o) {
+  var opts = { warn: (o && o.warn) || 0.85, budget: (o && o.budget) || 0 };
+  var allHours = !!(o && o.hours);
+  var p = pace(d);
+  var peak = Math.max.apply(null, [d.peakToday || 0].concat(Object.keys(d.peakByDay).sort().slice(-7).map(function(k) { return d.peakByDay[k]; })));
+  var problems = problemsOf(d, p, peak, opts);
+  var free = d.paid ? "free each month" : "free plan's limit";
   var lines = ["# Database usage: " + p.month.name + " so far (" + d.database + ")", "",
-    "| | now | free plan's limit | |", "|---|---:|---:|---:|",
+    "| | now | " + free + " | |", "|---|---:|---:|---:|",
     "| Downloaded this month | " + size(d.sentMonth) + " | " + size(d.sentLimit) + " | " + pct(d.sentMonth, d.sentLimit) + " |",
     "| Heading for, at the last week's pace | " + size(p.heading) + " | " + size(d.sentLimit) + " | " + pct(p.heading, d.sentLimit) + " |",
     "| Stored | " + size(d.stored) + " | " + size(d.storedLimit) + " | " + pct(d.stored, d.storedLimit) + " |",
-    "| Most connected at once, last 7 days | " + peak + " | " + FREE.connections + " | " + pct(peak, FREE.connections) + " |", "",
-    "The last week averaged " + size(p.perDay) + " a day. With " + p.month.left.toFixed(1) + " days of " + p.month.name + " left, a day may use " + size(p.mayUse) + " and stay inside the limit.", ""];
-  lines = lines.concat(dayRows(d), opRows(d));
+    "| Most connected at once, last 7 days | " + peak + " | " + count(d.connLimit) + (d.paid ? " (the plan's limit)" : "") + " | " + pct(peak, d.connLimit) + " |", ""];
+  lines = lines.concat(paceLines(d, p), dayRows(d), hourRows(d, allHours), opRows(d));
   if (d.notes.length) lines.push("Not read: " + d.notes.join("; ") + ".", "");
   if (problems.length) lines.push("**Needs a look:** " + problems.join("; ") + ". README “staying inside Firebase's free plan” says where to look.", "");
   return { markdown: lines.join("\n") + "\n", problems: problems, pace: p };
@@ -311,7 +461,11 @@ async function main() {
     return;
   }
   var d = await gather({ key: key, dbUrl: process.env.FIREBASE_DB });
-  var out = report(d, { warn: Number(process.env.WARN_PERCENT) > 0 ? Number(process.env.WARN_PERCENT) / 100 : undefined });
+  var out = report(d, {
+    warn: Number(process.env.WARN_PERCENT) > 0 ? Number(process.env.WARN_PERCENT) / 100 : undefined,
+    budget: Number(process.env.BUDGET_USD) > 0 ? Number(process.env.BUDGET_USD) : 0,
+    hours: process.argv.includes("--hours") || process.env.HOURS === "all"
+  });
   process.stdout.write(out.markdown);
   if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, out.markdown);
   if (out.problems.length) {
@@ -327,4 +481,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main: main, assertion: assertion, namespace: namespace, points: points, byDay: byDay, newest: newest, monthOf: monthOf, pace: pace, report: report, gather: gather, readKey: readKey, size: size };
+module.exports = { main: main, plan: plan, byHour: byHour, opsByHour: opsByHour, assertion: assertion, namespace: namespace, points: points, byDay: byDay, newest: newest, monthOf: monthOf, pace: pace, report: report, gather: gather, readKey: readKey, size: size };
