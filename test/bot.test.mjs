@@ -1,13 +1,16 @@
 // End-to-end tests: the real app.js against the database and auth emulators,
-// with fake YouTube / SoundCloud answers (fake-services.js). Run inside the
-// emulators (see README):
+// with fake YouTube / SoundCloud answers (fake-services.js). Only what the
+// room can't do without (CLAUDE.md, "Tests"): it plays on through outages,
+// broken tracks and lookups that never answer, a restart re-runs nothing,
+// every play reaches the play log, names and ranks hold, the mods' tools
+// work, and long lists are read a page at a time. Run inside the emulators
+// (see README):
 //   cd test && npx firebase emulators:exec --only database,auth --project demo-ft "node bot.test.mjs"
 // Pass a scenario name to run just that one.
 import { spawn } from "child_process";
 import { readFileSync, mkdtempSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { createRequire } from "module";
 const tags = createRequire(import.meta.url)("../lib/tags.js");
@@ -60,7 +63,7 @@ function startBot(scenario, env = {}) {
       PATH: process.env.PATH, HOME: process.env.HOME, SCENARIO: scenario, AUTODJ: "false", TRACKBROKEN_MESSAGES: "true",
       FIRETABLE_USER: "bot@test.dev", FIRETABLE_PASS: "botpass123", FIREBASE_KEY: "fake", FIREBASE_AUTH: "demo-ft.firebaseapp.com",
       FIREBASE_DB: "http://127.0.0.1:9000?ns=demo-ft", SOUNDCLOUD_KEY: "web-client-id",
-      YTMUSIC_SYNC: "false", // on in the youtube_music_sync scenario only
+      YTMUSIC_SYNC: "false",
       CACHE_DIR: mkdtempSync(join(tmpdir(), "ft-bot-cache-")) // each run's database is new: no copies from the last
     }, env)
   });
@@ -120,16 +123,6 @@ const scenarios = {
     await healthy(p);
     return p;
   },
-  async soundcloud_official_api() {
-    await put("/", base({ queues: { dj1: { k1: sc("scblocked"), k2: sc("sc404"), k3: sc("sc1") } } }));
-    const p = startBot("sc_official", { SOUNDCLOUD_CLIENT_ID: "id", SOUNDCLOUD_CLIENT_SECRET: "secret" });
-    await sleep(4000);
-    const st = await get("/");
-    check(/soundcloud: official API/.test(p.out), "with client id + secret: the official API");
-    check(JSON.stringify(flags(st.queues.dj1).sort()) === '["sc404:4","scblocked:5"]' && st.songToPlay.cid === "sc1", "blocked and missing tracks flagged, a playable one plays");
-    await healthy(p);
-    return p;
-  },
   async replay_and_skips() {
     // the playing song is linked in the library, with a genre: its Recent row gets it (g)
     await put("/", base(Object.assign(nowPlaying("dj1", "yt1"), { queues: { dj1: { k1: yt("yt3") }, dj2: { s1: yt("yt2") } },
@@ -146,95 +139,6 @@ const scenarios = {
     check(Object.keys(st.songHistory || {}).length === 1 && st.songToPlay.djid === "dj2", "three quick skips skip one song");
     check(Object.values(st.songHistory || {})[0]?.g === "Nu-Disco", "a play's Recent row gets its song's genre (" + JSON.stringify(Object.values(st.songHistory || {})[0]?.g) + ")");
     check(said(st).filter((t) => /Hang on, boss, the next song is already loading/.test(t)).length === 1, "skips while it loads get one \"hang on\"");
-    await healthy(p);
-    return p;
-  },
-  async commands() {
-    await put("/", base(Object.assign(nowPlaying("dj1", "yt1"), { queues: { dj1: { k1: yt("yt3") }, dj2: { s1: yt("yt2") } } })));
-    const p = startBot("commands");
-    await waitFor(p, "Listening now.");
-    await say("dj1", "!fixtags Someone - Else");
-    await say("boss", "!fixtags Art - Fixed Title");
-    await say("ghost", "!skip"); // no profile
-    await say("dj2", "!suggest");
-    await say("dj2", "!suggest " + "x".repeat(81));
-    await say("dj2", "!suggest 90s one-hit wonders");
-    await sleep(4000); // the vote ends (60 s, sped up)
-    await say("dj2", "!suggest another one");
-    await sleep(1500);
-    const st = await get("/");
-    const s = said(st);
-    check(s.some((t) => /Only mods can fix tags, dj1/.test(t)) && st.globalTracks && st.globalTracks["1yt1"] && st.globalTracks["1yt1"].title === "Fixed Title",
-      "!fixtags: refused for a member, works for a mod");
-    check(s.some((t) => /Suggest a theme like/.test(t)) && s.some((t) => /under 80 characters/.test(t)), "!suggest: needs a theme, 80 characters at most");
-    check(s.filter((t) => /@everyone/.test(t)).length === 1 && s.some((t) => /suggest another theme in 15 minute/.test(t)), "!suggest: one vote, then a 15-minute wait");
-    await healthy(p);
-    return p;
-  },
-  async card_grabs() {
-    await put("/", base(nowPlaying("dj1", "yt1")));
-    const p = startBot("card_grabs");
-    await waitFor(p, "Listening now.");
-    const grabFor = async (uid, txt) => {
-      const id = await post("/chatData", { id: uid, name: uid, txt, botCmd: true, time: { ".sv": "timestamp" } });
-      await post("/chatFeed", { chatID: id });
-    };
-    await say("dj2", "!grab"); // nothing printed yet
-    await say("boss", "!printcard");
-    await sleep(1500);
-    let st = await get("/");
-    const printed = Object.values(st.chatData).find((c) => c.id === BOT && c.grab);
-    check(printed && /^A new trading card has been printed: .+'s rookie card!$/.test(printed.txt) && st.cards[printed.grab] && st.cards[printed.grab].owner === false,
-      "a printed card comes with a GRAB button, not \"type !grab\"");
-    check(printed && st.cards[printed.grab].rookie === true, "the DJ's first card is their rookie card, and the room hears so");
-    await grabFor("dj2", "!grab " + printed.grab);
-    await sleep(800);
-    await grabFor("boss", "!grab " + printed.grab); // a moment too slow
-    await grabFor("dj1", "!grab nope");
-    await sleep(1500);
-    st = await get("/");
-    const announced = Object.values(st.chatData).find((c) => c.id === BOT && c.card === printed.grab);
-    check(st.cards[printed.grab].owner === "dj2" && announced && announced.txt === "dj2 grabbed the card!" && !/@/.test(announced.txt),
-      "the GRAB button gets the card and the room sees who grabbed it, with the card");
-    const missed = (uid) => Object.values((st.notices || {})[uid] || {}).filter((n) => n.kind === "grab-missed");
-    check(missed("boss").length === 1 && missed("boss")[0].card === printed.grab && missed("dj1").length === 1 && !(st.notices || {}).dj2,
-      "a GRAB that's too late (or for another card) gets a quiet notice; the winner gets none");
-    await healthy(p);
-    return p;
-  },
-  async titles_long_replies_and_replays() {
-    await put("/", base({ queues: { dj1: { k1: yt("yt1", "Art - Song - Live Version") }, dj2: { s1: yt("yt2") } } }));
-    const p = startBot("guards");
-    await waitFor(p, "Listening now.");
-    await sleep(1500);
-    // a command from 10 minutes ago (e.g. delivered after a long disconnect)
-    const oldID = await post("/chatData", { id: "boss", name: "boss", txt: "!remove dj2", time: Date.now() - 600000 });
-    await post("/chatFeed", { chatID: oldID });
-    // the same message added to the feed twice: it counts once
-    const twice = await post("/chatData", { id: "dj1", name: "dj1", txt: "!theme", time: { ".sv": "timestamp" } });
-    await post("/chatFeed", { chatID: twice });
-    await post("/chatFeed", { chatID: twice });
-    // a reply longer than chat allows is shortened, not lost
-    await say("boss", "!fixtags Art - " + "t".repeat(200));
-    await sleep(2000);
-    const st = await get("/");
-    const s = said(st);
-    check(st.songToPlay.cid === "yt1" && st.songToPlay.artist === "Art" && st.songToPlay.title === "Song - Live Version",
-      "a title with a second ' - ' keeps all of it (" + st.songToPlay.title + ")");
-    check((st.table || []).some((d) => d.id === "dj2") && /ignored a chat message from \d+ seconds ago/.test(p.out), "a 10-minute-old !remove is ignored");
-    check(s.filter((t) => /no theme/.test(t)).length === 1, "a message in the feed twice is handled once");
-    check(s.some((t) => /^ok\. updating tags/.test(t) && t.length === 240 && t.endsWith("…")), "a reply over 240 characters is shortened to fit");
-    await healthy(p);
-    return p;
-  },
-  async lastfm_and_artwork() {
-    await put("/", base({ queues: { dj1: { k1: yt("yt1", "Björk - Jóga") }, dj2: { s1: yt("yt2") } } }));
-    const p = startBot("lastfm", { LASTFM_APIKEY: "key", LASTFM_SECRET: "secret", LASTFM_SESSIONKEY: "sk", LASTFM_USERNAME: "room" });
-    await sleep(3000);
-    const st = await get("/");
-    check(/fake last.fm: track.updateNowPlaying signature ok \(Björk - Jóga\)/.test(p.out), "now playing sent to last.fm, signed correctly for a non-English artist");
-    check(st.tagUpdate && st.tagUpdate.cid === "yt1" && st.tagUpdate.adamData.playcount === 7, "the room's last.fm play count reaches the site");
-    check(st.colors && /^#[0-9a-f]{6}$/i.test(st.colors.color) && st.colors.color.toLowerCase() !== "#ffffff", "room colours read from the artwork (" + (st.colors && st.colors.color) + ")");
     await healthy(p);
     return p;
   },
@@ -270,188 +174,6 @@ const scenarios = {
     check(!(st.table || []).some((x) => x && x.id === "dj2"), "every track flagged: off the decks");
     check(said(st).some((t) => /dj2's DJ playlist has nothing I can play, so they're off the decks/.test(t)) &&
       Object.values((st.notices || {}).dj2 || {}).some((n) => /Your DJ playlist has nothing I can play/.test(n.txt)), "and told why, in chat and privately");
-    await healthy(p);
-    return p;
-  },
-  async away_djs() {
-    // idle with the room open: stays. Connection dropped (asleep, frozen tab):
-    // stays. Closed the browser: asked, then the bus. Back online: off the bus.
-    const now = Date.now();
-    const seat = (id) => ({ name: id, id, plays: 0 });
-    await put("/", base(Object.assign(nowPlaying("dj1", "cur1"), {
-      users: {
-        [BOT]: { username: "hostbot", hostbot: true, status: true },
-        dj1: { username: "dj1", status: true },
-        idler: { username: "idler", status: true, idle: { isIdle: true, audio: 1, since: now - 3600000 } },
-        sleeper: { username: "sleeper", status: false, offlineAt: now - 60000 },
-        closer: { username: "closer", status: false, offlineAt: now - 60000, closed: now - 60000 },
-        waiter: { username: "waiter", status: false, offlineAt: now - 60000, closed: now - 60000 }
-      },
-      table: [seat("dj1"), seat("idler"), seat("sleeper"), seat("closer")],
-      waitlist: [seat("waiter")]
-    })));
-    const p = startBot("away", { AWAY_CLOSED_MIN: "0.02", AWAY_ANSWER_MIN: "0.05", AWAY_LOST_HOURS: "1" });
-    await waitFor(p, "Listening now.");
-    await waitFor(p, "closer didn't come back", 15000);
-    await sleep(1500);
-    let st = await get("/");
-    const notices = (id) => Object.values((st.notices || {})[id] || {}).map((n) => n.txt);
-    const at = (id) => (st.table || []).find((x) => x && x.id === id);
-    check(notices("closer").some((t) => /^Are you there\?/.test(t)), "closed the browser: asked first");
-    check(at("closer") && at("closer").removeAfter === true && said(st).some((t) => /:bus: closer left, so they're catching the bus after their next song/.test(t)),
-      "then catches the bus: steps down after their next song");
-    check(!(st.waitlist || []).some((x) => x && x.id === "waiter") && said(st).some((t) => /waiter left, so they're off the waitlist/.test(t)), "closed and in the waitlist: out of line");
-    check(at("idler") && !at("idler").removeAfter && !notices("idler").length, "idle with the room open: stays, nothing asked");
-    check(at("sleeper") && !at("sleeper").removeAfter && !notices("sleeper").length, "connection dropped, browser not closed: stays");
-    check(at("dj1") && !at("dj1").removeAfter, "the DJ playing now is left alone");
-    // closer comes back before their turn
-    await put("/users/closer/status", true);
-    await put("/users/closer/closed", null);
-    await waitFor(p, "Welcome back, closer", 8000);
-    st = await get("/");
-    check(at("closer") && at("closer").removeAfter === false && said(st).some((t) => /Welcome back, closer! You're staying on the decks/.test(t)), "back online: off the bus, staying on");
-    await healthy(p);
-    return p;
-  },
-  async bus_after_songs_and_in_a_while() {
-    // !removeafter 2: this song and one more, then off; !bus lists it; a bus
-    // that came while the bot was down leaves as soon as it's back
-    const seat = (id, extra) => Object.assign({ name: id, id, plays: 0 }, extra);
-    await put("/", base(Object.assign(nowPlaying("dj1", "cur1"), {
-      users: Object.assign(base().users, { dj3: { username: "dj3", status: true } }),
-      nameClaim: Object.assign(base().nameClaim, { dj3: "dj3" }),
-      table: [seat("dj1", { plays: 1 }), seat("dj2"), seat("dj3", { busAt: Date.now() - 1000 })],
-      queues: { dj1: { k1: yt("yt1"), k2: yt("yt2") }, dj2: { s1: yt("yt3"), s2: yt("yt4") }, dj3: { t1: yt("yt5") } }
-    })));
-    const p = startBot("bus");
-    await waitFor(p, "Listening now.");
-    await sleep(1500);
-    let st = await get("/");
-    const at = (id) => (st.table || []).find((x) => x && x.id === id);
-    check(!at("dj3") && said(st).some((t) => /dj3's bus is here\. Thanks for playing!/.test(t)), "a bus due while the bot was down: off the decks at once");
-    await say("dj1", "!removeafter 2"); // the original command, with a count
-    await say("dj2", "!leavein 1h30");
-    await sleep(1500);
-    await say("dj2", "!bus");
-    await sleep(1500);
-    st = await get("/");
-    check(at("dj1") && at("dj1").busSongs === 2 && said(st).some((t) => /dj1, I'll remove you after this song and 1 more/.test(t)), "!removeafter 2: saved on the seat, said in chat");
-    check(at("dj2") && at("dj2").busAt > Date.now() + 80 * 60000, "!leavein 1h30: the time is saved on the seat");
-    check(said(st).some((t) => /Catching the bus: dj1 \(after this song and 1 more\), dj2 \(in 1 hour 3\d minutes\)/.test(t)), "!bus lists who's leaving and when");
-    await say("boss", "!skip"); // dj1's first song ends: one to go
-    await sleep(2500);
-    st = await get("/");
-    check(st.songToPlay.djid === "dj2" && at("dj1") && at("dj1").removeAfter === true && !at("dj1").busSongs, "one song down: the last one is a plain bus");
-    await say("boss", "!skip");
-    await sleep(2500);
-    check((await get("/songToPlay")).djid === "dj1", "dj1 plays their last song");
-    await say("boss", "!skip");
-    await sleep(2500);
-    st = await get("/");
-    check(!at("dj1") && at("dj2"), "after it, dj1 is off the decks");
-    await healthy(p);
-    return p;
-  },
-  async set_ends_on_a_marked_track() {
-    // dj1 marked a track in their DJ playlist as their set's last: when it
-    // starts they're on the bus (and the mark is gone); after it they're off.
-    // dj2's marked track is broken: the one played in its place ends the set.
-    await put("/", base(Object.assign(nowPlaying("dj1", "cur1"), {
-      queues: { dj1: { k1: Object.assign(yt("yt1"), { busStop: true }), k2: yt("yt2") }, dj2: { s1: Object.assign(yt("dead1"), { busStop: true }), s2: yt("yt3"), s3: yt("yt4") } }
-    })));
-    const p = startBot("set_end");
-    await waitFor(p, "Listening now.");
-    await sleep(1500);
-    await say("boss", "!skip"); // dj2: dead1 is broken, yt3 plays and ends their set
-    await sleep(4500);
-    let st = await get("/");
-    const at = (id) => (st.table || []).find((x) => x && x.id === id);
-    const marked = (list) => Object.values(list || {}).filter((t) => t.busStop).map((t) => t.cid);
-    check(st.songToPlay.cid === "yt3" && at("dj2") && at("dj2").removeAfter === true && marked(st.queues.dj2).length === 0 &&
-      said(st).some((t) => /dj2's last song can't play, so the next one ends their set/.test(t)), "a broken last track: the next one ends the set, the mark is gone");
-    await say("boss", "!skip"); // dj2 steps down; dj1 plays yt1, their set's last
-    await sleep(2500);
-    st = await get("/");
-    check(!at("dj2") && st.songToPlay.cid === "yt1" && at("dj1").removeAfter === true && marked(st.queues.dj1).length === 0 &&
-      said(st).some((t) => /Last song of dj1's set: they'll step down after it/.test(t)), "dj2 is off; dj1's marked track starts: on the bus, mark gone");
-    await say("boss", "!skip");
-    await sleep(2500);
-    st = await get("/");
-    check(!at("dj1"), "after it, dj1 is off the decks");
-    await healthy(p);
-    return p;
-  },
-  async song_tempo() {
-    // an old lookup found nothing; the new one searches plainly, skips the
-    // karaoke cover and the version with no tempo, and finds the radio edit's
-    await put("/", base({
-      queues: { dj1: { k1: yt("ytbpm1", "Bpm Artist - Bpm Song (Official Video)") }, dj2: { s1: yt("ytbpm2", "Nobody - Unknown Tune") } },
-      bpm: { "1_ytbpm1": { none: true, at: Date.now() - 1000 } }
-    }));
-    const p = startBot("bpm");
-    await waitFor(p, "Listening now.");
-    await sleep(2500);
-    let st = await get("/");
-    check(/fake deezer: search "bpm artist bpm song"/.test(p.out), "the old \"not found\" is looked up again, with a plain search");
-    check(st.songBpm && st.songBpm.bpm === 122.7 && st.songBpm.src === "deezer" && st.songBpm.started === st.songToPlay.started, "the playing song's tempo is published (" + JSON.stringify(st.songBpm) + ")");
-    check(st.bpm["1_ytbpm1"].bpm === 122.7, "and cached for the track");
-    await say("dj1", "!skip");
-    await sleep(2500);
-    st = await get("/");
-    check(st.songToPlay.cid === "ytbpm2" && st.bpm["1_ytbpm2"] && st.bpm["1_ytbpm2"].none === true && st.bpm["1_ytbpm2"].v === 2, "no tempo found: remembered with the lookup's version");
-    check(!st.songBpm || st.songBpm.started !== st.songToPlay.started, "and nothing published for it");
-    await say("dj2", "!bpm 111");
-    await sleep(1500);
-    st = await get("/");
-    check(st.songBpm && st.songBpm.bpm === 111 && st.songBpm.src === "manual" && st.bpm["1_ytbpm2"].bpm === 111, "the DJ sets it with !bpm 111");
-    await healthy(p);
-    return p;
-  },
-  async song_fires() {
-    // 🔥 on the playing song, published for the site's live stage: one per
-    // person, 🌧 takes theirs back, a fire for the song before doesn't count,
-    // and the next song starts with none
-    await put("/", base({ queues: { dj1: { k1: Object.assign(yt("ytfire1", "Fire Artist - Hot Song"), { img: "https://i.ytimg.com/vi/ytfire1/mqdefault.jpg", url: "https://www.youtube.com/watch?v=ytfire1" }) },
-      dj2: { s1: yt("ytfire2", "Other Artist - Next Song") } },
-      grabs: { dj1: { "1_ytold": { dj2: 1700000000000 } } } }));
-    const p = startBot("fires");
-    await waitFor(p, "Listening now.");
-    await sleep(1500);
-    let st = await get("/");
-    const started = st.songToPlay.started;
-    check(!st.songFires, "no fires before anyone sends one");
-    await say("dj1", "🔥");
-    await say("dj2", ":fire:");
-    await say("dj2", "🔥");
-    await post("/chatData", { id: "boss", name: "boss", txt: "🔥", time: { ".sv": "timestamp" }, forSong: started - 1 }).then((id) => post("/chatFeed", { chatID: id }));
-    await sleep(1500);
-    st = await get("/");
-    check(st.songFires && st.songFires.count === 2 && st.songFires.started === started, "two people's fires are published for the playing song (" + JSON.stringify(st.songFires) + ")");
-    // the live stage's one small public node: who's in the room and at the
-    // table, and the song's looks and fires (embed/stage reads only this and
-    // songToPlay, never users/)
-    const sg = st.stage || {};
-    check(sg.fires && sg.fires.count === 2 && sg.fires.started === started, "the stage summary carries the fires (" + JSON.stringify(sg.fires) + ")");
-    check(typeof sg.online === "number" && sg.online >= 1, "the stage summary counts who's in the room (" + sg.online + ")");
-    check(Array.isArray(sg.deck) && sg.deck.some((d) => d.id === "dj1" && d.n), "the stage summary names who's at the table (" + JSON.stringify(sg.deck) + ")");
-    check(!JSON.stringify(sg).includes("foundVia") && !("users" in sg), "and nothing else about members");
-    // a played YouTube track goes back without what follows from its id (every member downloads their list)
-    const played = Object.values(st.queues.dj1 || {}).find((t) => t.cid === "ytfire1") || {};
-    check(played.name && !played.img && !played.url, "the played track keeps its name, not its derivable thumbnail and link (" + JSON.stringify(played) + ")");
-    // each DJ's grab stats, summed by the bot for the site
-    check(st.grabCount && st.grabCount.dj1 && st.grabCount.dj1.n === 1 && st.grabCount.dj1.last === "1_ytold", "the bot sums each DJ's grabs (" + JSON.stringify(st.grabCount) + ")");
-    await put("/grabs/dj1/1_ytfire1/dj2", Date.now());
-    await sleep(2000);
-    const gc = (await get("/grabCount/dj1")) || {};
-    check(gc.n === 2 && gc.t === 2 && gc.last === "1_ytfire1", "a new grab updates the sum (" + JSON.stringify(gc) + ")");
-    await say("dj2", "🌧");
-    await sleep(1200);
-    st = await get("/");
-    check(st.songFires && st.songFires.count === 1, "🌧 takes one back (" + JSON.stringify(st.songFires) + ")");
-    await say("dj1", "!skip");
-    await sleep(2500);
-    st = await get("/");
-    check(st.songToPlay.cid === "ytfire2" && !st.songFires, "the next song starts with none (" + JSON.stringify(st.songFires) + ")");
     await healthy(p);
     return p;
   },
@@ -511,151 +233,6 @@ const scenarios = {
     await healthy(p);
     return p;
   },
-  async first_play_of_a_new_version() {
-    // "Neon Indian - Polish Girl" is in the history as its only version; a DJ
-    // plays a remix nobody has played: a new track of the same song
-    const workKey = tags.hash(tags.songKey("Neon Indian", "Polish Girl"));
-    const first = Date.UTC(2010, 4, 1);
-    await put("/", base({
-      queues: { dj1: { k1: yt("ytopt", "Neon Indian - Polish Girl (Optimo Mix)") }, dj2: { s1: yt("yt2") } },
-      globalSongsMeta: { ready: true },
-      globalSongs: { t1: { artist: "Neon Indian", title: "Polish Girl", work: "s1", plays: 463, first_play_date: first, first_play_dj: "matt" } },
-      globalWorks: { s1: { artist: "Neon Indian", title: "Polish Girl", plays: 463, versions: 1, first_play_date: first } },
-      globalSongKeys: { [tags.hash(tags.trackKey("Neon Indian", "Polish Girl"))]: "t1" },
-      globalWorkKeys: { [workKey]: "s1" }
-    }));
-    const p = startBot("new version");
-    await waitFor(p, "Listening now.");
-    await sleep(2500);
-    let st = await get("/");
-    const id = st.globalTracks && st.globalTracks["1ytopt"] && st.globalTracks["1ytopt"].song;
-    check(id && id !== "t1" && st.globalSongs[id] && st.globalSongs[id].work === "s1", "the remix is its own track of the same song (" + id + ")");
-    check(st.globalWorks.s1.plays === 464 && st.globalWorks.s1.versions === 2, "the song counts the play and its new version (" + JSON.stringify(st.globalWorks.s1) + ")");
-    const ad = st.tagUpdate && st.tagUpdate.adamData || {};
-    check(st.tagUpdate && st.tagUpdate.cid === "ytopt" && !ad.playcount && ad.all_versions_playcount === 463,
-      "the room hears it's the version's first play, with every version's count (" + JSON.stringify(ad) + ")");
-    await say("dj2", "!plays");
-    await sleep(1500);
-    st = await get("/");
-    check(said(st).some((t) => /First play of this version \(463 counting every version\)\./.test(t)), "!plays says so too");
-    await healthy(p);
-    return p;
-  },
-  async tag_fix_spreads() {
-    // a mod fixes "POOLSIDE - Harvest Moon" on the site: its other copies (one
-    // of them on the decks) and the artist's other songs follow
-    await put("/", base(Object.assign(nowPlaying("dj1", "ytcopy"), {
-      queues: { dj1: { k1: yt("ytcopy", "POOLSIDE - Harvest Moon (Official Video)") }, dj2: { s1: yt("yt2") } },
-      globalTracks: {
-        "1ytfix": { artist: "Poolside", title: "Harvest Moon", type: 1 },
-        "1ytcopy": { artist: "POOLSIDE", title: "Harvest Moon (Official Video)", type: 1 },
-        "1ytother": { artist: "POOLSIDE", title: "Do It Again", type: 1, song: "t9" },
-        "1ytguest": { artist: "Someone", title: "Song (POOLSIDE Remix)", type: 1 },
-        "1ytkeep": { artist: "Poolsider", title: "Harvest Moon", type: 1 },
-        "1ytsolo": { artist: "Solo Act", title: "Tune", type: 1, song: "t5" }
-      },
-      globalSongs: { t9: { artist: "POOLSIDE", title: "Do It Again" }, t5: { artist: "Solo Act", title: "Tune" } },
-      songHistory: { h1: { artist: "POOLSIDE", title: "Harvest Moon", cid: "ytfix", type: 1 } }
-    })));
-    const p = startBot("tag_spread");
-    await waitFor(p, "Listening now.");
-    await sleep(1500);
-    // a fix naming another song spreads nothing (and needs no library read),
-    // but the upload's track in the play history still takes the new name
-    await put("/globalSongsMeta/ready", true);
-    await sleep(300);
-    await post("/tagLog", { k: "1ytsolo", a: "Solo Act", t: "Another Tune", fa: "Solo Act", ft: "Tune", by: "boss", at: { ".sv": "timestamp" } });
-    await sleep(2500);
-    let st = await get("/");
-    check(st.globalSongs.t5.title === "Another Tune" && st.globalSongs.t5.artist === "Solo Act", "a fix that names another song renames the upload's track (" + JSON.stringify(st.globalSongs.t5) + ")");
-    check(st.globalTracks["1ytcopy"].artist === "POOLSIDE" && st.songHistory.h1.artist === "POOLSIDE", "and changes nothing else");
-    await post("/tagLog", { k: "1ytfix", a: "Poolside", t: "Harvest Moon", fa: "POOLSIDE", ft: "Harvest Moon", by: "boss", at: { ".sv": "timestamp" } });
-    await sleep(2500);
-    st = await get("/");
-    const gt = st.globalTracks;
-    check(gt["1ytcopy"].artist === "Poolside" && gt["1ytcopy"].title === "Harvest Moon", "the site's fix goes on the other copies of those tags (" + JSON.stringify(gt["1ytcopy"]) + ")");
-    check(gt["1ytother"].artist === "Poolside" && gt["1ytguest"].title === "Song (Poolside Remix)" && st.globalSongs.t9.artist === "Poolside" && st.songHistory.h1.artist === "Poolside",
-      "the respelled artist goes on all their songs: uploads, remixes, the play history and Recent");
-    check(gt["1ytkeep"].artist === "Poolsider", "another artist with a similar name is left alone");
-    check(st.tagUpdate && st.tagUpdate.cid === "ytcopy" && st.tagUpdate.adamData.artist === "Poolside" && st.tagUpdate.adamData.track_name === "Harvest Moon",
-      "the copy on the decks shows its new tags (" + JSON.stringify(st.tagUpdate) + ")");
-    const notes = Object.values((st.notices || {}).boss || {}).map((n) => n.txt);
-    check(notes.some((t) => /fixed 1 other copy of "POOLSIDE - Harvest Moon", and wrote POOLSIDE as Poolside on 2 more songs/.test(t)), "the mod hears what else was fixed (" + JSON.stringify(notes) + ")");
-    // !fixtags spreads too, from the name index the last fix built
-    await say("boss", "!fixtags POOLSIDE - Harvest Moon");
-    await sleep(2500);
-    st = await get("/");
-    check(["1ytfix", "1ytother"].every((k) => st.globalTracks[k].artist === "POOLSIDE") && st.globalTracks["1ytguest"].title === "Song (POOLSIDE Remix)",
-      "!fixtags respells the artist everywhere too");
-    check(said(st).some((t) => /Tags: also .*wrote Poolside as POOLSIDE/.test(t)), "and says so in chat");
-    check(/name index built/.test(p.out) && /from the whole library\)/.test(p.out) && /from the name index, \d+ records\)/.test(p.out) && st.globalNameRefs && st.globalNameRefs.poolside,
-      "the first fix reads the whole library and builds the name index; the next reads only the artist's records");
-    await healthy(p);
-    return p;
-  },
-  async accents_restored_live() {
-    // the history writes this track "Björk - Jóga"; a DJ's copy lost its
-    // accents to the old Last.fm bug
-    await put("/", base({
-      queues: { dj1: { k1: yt("ytj", "Bjork - Joga") }, dj2: { s1: yt("yt2") } },
-      globalSongsMeta: { ready: true },
-      globalSongs: { t1: { artist: "Björk", title: "Jóga", plays: 5, first_play_date: Date.UTC(2016, 0, 1) } },
-      globalSongKeys: { [tags.hash(tags.trackKey("Bjork", "Joga"))]: "t1" }
-    }));
-    const p = startBot("accents");
-    await waitFor(p, "Listening now.");
-    await sleep(2500);
-    const st = await get("/");
-    check(st.globalTracks["1ytj"].artist === "Björk" && st.globalTracks["1ytj"].title === "Jóga" && st.globalTracks["1ytj"].song === "t1", "the upload's tags get their accents back");
-    check(st.tagUpdate && st.tagUpdate.adamData.artist === "Björk" && st.tagUpdate.adamData.track_name === "Jóga", "the room sees them");
-    check(Object.values(st.queues.dj1).some((t) => t.name === "Björk - Jóga"), "and so does the DJ's queue");
-    await healthy(p);
-    return p;
-  },
-  async tagged_before_first_play() {
-    // a mod fixed a new release's tags in Discover before anyone played it:
-    // its upload has those tags and nothing else
-    await put("/", base({
-      queues: { dj1: { k1: yt("ytpre", "WRONG band - wrong song") }, dj2: { s1: yt("yt2") } },
-      globalTracks: { "1ytpre": { artist: "Right Band", title: "Right Song" } }
-    }));
-    const p = startBot("pretagged");
-    await waitFor(p, "Listening now.");
-    await sleep(2500);
-    const st = await get("/");
-    const np = (st.tagUpdate && st.tagUpdate.adamData) || {};
-    check(st.songToPlay.cid === "ytpre" && np.artist === "Right Band" && np.track_name === "Right Song",
-      "its first play is under the mod's tags (" + np.artist + " - " + np.track_name + ")");
-    const up = st.globalTracks["1ytpre"];
-    check(up.artist === "Right Band" && up.title === "Right Song" && typeof up.first_play_date === "number" && up.first_play_dj === "dj1",
-      "and it's saved as its first play (" + JSON.stringify(up) + ")");
-    check(!np.last_play && !np.playcount, "the room hears it's a first play, not a repeat");
-    await healthy(p);
-    return p;
-  },
-  async release_topic_artist() {
-    // queued as "Release - Fresh Song" (named from YouTube's stand-in
-    // "Release - Topic" channel); release2 was first played that way before
-    await put("/", base({
-      queues: { dj1: { k1: yt("release1", "Release - Fresh Song") }, dj2: { s1: yt("release2", "Fresh Song") } },
-      globalTracks: { "1release2": { artist: "Release", title: "Fresh Song", type: 1, first_play_date: 1, last_play_date: 1 } }
-    }));
-    const p = startBot("release");
-    await waitFor(p, "Listening now.");
-    await sleep(2500);
-    let st = await get("/");
-    check(st.songToPlay.cid === "release1" && st.songToPlay.artist === "New Band" && st.songToPlay.title === "Fresh Song",
-      "the artist comes from the description, not the stand-in channel (" + st.songToPlay.artist + ")");
-    check(st.globalTracks["1release1"].artist === "New Band", "and is what its first play saves");
-    check(Object.values(st.queues.dj1).some((t) => t.name === "New Band - Fresh Song"), "and the DJ's queue gets the name");
-    await say("boss", "!skip");
-    await sleep(2500);
-    st = await get("/");
-    check(st.songToPlay.cid === "release2" && st.songToPlay.artist === "New Band" && st.globalTracks["1release2"].artist === "New Band",
-      "an upload first played as \"Release\" gets its artist on its next play");
-    await healthy(p);
-    return p;
-  },
   async remove_respects_rank() {
     await put("/", base({
       users: Object.assign(base().users, { mod1: { username: "mod1", status: true, mod: true } }),
@@ -694,30 +271,6 @@ const scenarios = {
       "the DJ is told why, privately (a notice, not an @ping in chat)");
     await healthy(p);
     return p;
-  },
-  async scrobbles_and_one_copy() {
-    await put("/", base({ queues: { dj1: { k1: yt("short1", "Art - Short"), k2: yt("yt3", "Art - Skipped") }, dj2: { s1: yt("yt2", "Art - Two") } } }));
-    const lfm = { LASTFM_APIKEY: "key", LASTFM_SECRET: "secret", LASTFM_SESSIONKEY: "sk", LASTFM_USERNAME: "room" };
-    const p = startBot("one_copy", lfm);
-    check(await waitFor(p, "Listening now."), "first copy starts");
-    const p2 = startBot("one_copy", lfm);
-    check(await waitFor(p2, "another copy of the bot is running"), "a second copy waits");
-    await sleep(3500); // the 40-second track runs out (sped up), the next one starts
-    await say("boss", "!skip"); // ...and is skipped right away
-    await say("dj1", "!theme");
-    await sleep(1500);
-    let st = await get("/");
-    check(/track.scrobble signature ok \(Art - Short\)/.test(p.out), "a song that ran to its end is scrobbled");
-    check(!/track.scrobble signature ok \(Art - Two\)/.test(p.out), "a song skipped right away isn't");
-    check(said(st).filter((t) => /no theme/.test(t)).length === 1 && !p2.out.includes("Listening now."), "only one copy answers");
-    p.kill();
-    check(await waitFor(p2, "Listening now.", 15000), "when the first copy stops, the second takes over");
-    await say("dj1", "!theme");
-    await sleep(1500);
-    st = await get("/");
-    check(said(st).filter((t) => /no theme/.test(t)).length === 2, "and answers commands");
-    await healthy(p2);
-    return p2;
   },
   async members_kept_current_and_chat_pruned() {
     const chatData = {}, chatFeed = {};
@@ -842,221 +395,6 @@ const scenarios = {
     await healthy(p);
     return p;
   },
-  async push_notifications() {
-    // a browser's push keys, as the site saves them
-    const ua = crypto.createECDH("prime256v1");
-    ua.generateKeys();
-    const auth = crypto.randomBytes(16).toString("base64url");
-    const dev = (endpoint, extra) => Object.assign({ endpoint, p256dh: ua.getPublicKey().toString("base64url"), auth, device: "Android", everyone: false, seen: Date.now() }, extra);
-    await put("/", base({
-      users: {
-        [BOT]: { username: "hostbot", hostbot: true, status: true },
-        dj1: { username: "dj1", status: true, idle: { isIdle: true, audio: 1, since: Date.now() } }, // phone in a pocket
-        dj2: { username: "dj2", status: true, idle: { isIdle: false, audio: 1, since: Date.now() } }, // looking at the room
-        boss: { username: "boss", status: true, mod: true, supermod: true },
-        far: { username: "far", status: false }
-      },
-      nameClaim: { hostbot: BOT, dj1: "dj1", dj2: "dj2", boss: "boss", far: "far" },
-      pushSubs: {
-        dj1: { phone_dj1: dev("https://fcm.googleapis.com/fcm/send/dj1-phone", { everyone: true }), ipad_dj1: dev("https://web.push.apple.com/gone", { device: "iPad" }),
-          old_dj1x: dev("https://fcm.googleapis.com/fcm/send/dj1-old", { seen: Date.now() - 90 * 24 * 3600 * 1000 }) },
-        dj2: { phone_dj2: dev("https://fcm.googleapis.com/fcm/send/dj2-phone", { everyone: true }) },
-        far: { phone_far: dev("https://web.push.apple.com/far-iphone") }
-      },
-      blocks: { far: { boss: true } }
-    }));
-    const p = startBot("push", { PUSH_UA_KEY: ua.getPrivateKey().toString("base64url"), PUSH_AUTH: auth, SITE_URL: "https://room.example/" });
-    check(await waitFor(p, "push: on (new keys saved in the database, subject https://room.example)"), "first start: makes a key pair and keeps it in the database");
-    let st = await get("/");
-    check(st.pushKey && st.pushVapid && st.pushKey === st.pushVapid.publicKey, "publishes the public key for the site");
-    // the bot drops old devices just after it says push is on: wait for it
-    await waitFor(p, "push: dropping 1 device(s) not seen in 60 days");
-    for (let i = 0; i < 30 && st.pushSubs.dj1 && st.pushSubs.dj1.old_dj1x; i++) { await sleep(100); st = await get("/"); }
-    check(st.pushSubs.dj1 && !st.pushSubs.dj1.old_dj1x && st.pushSubs.dj1.phone_dj1, "devices not opened in 60 days are dropped");
-    await say("dj2", "hey @dj1 come back");
-    check(await waitFor(p, "fake push /fcm/send/dj1-phone [vapid ok ttl=86400]: dj2 | hey @dj1 come back | badge=1"), "a mention reaches the phone, signed, with the unread count");
-    await sleep(500);
-    st = await get("/");
-    check(!st.pushSubs.dj1.ipad_dj1 && /removed a device of dj1 that unsubscribed \(HTTP 410\)/.test(p.out), "a device the push service says is gone is removed");
-    await say("dj1", "@dj2 I'm here");
-    await say("dj1", "@far you there?");
-    await sleep(1500);
-    check(!/fake push \/fcm\/send\/dj2-phone/.test(p.out), "nobody is pushed while they're looking at the room");
-    check(/fake push \/far-iphone .*: dj1 \| @far you there\?/.test(p.out), "someone offline gets it");
-    await say("boss", "@everyone party time");
-    check(await waitFor(p, "fake push /fcm/send/dj1-phone [vapid ok ttl=3600]: boss → everyone | @everyone party time"), "@everyone from a mod reaches devices that opted in");
-    await sleep(1000);
-    check(!/far-iphone .*everyone/.test(p.out), "@everyone skips devices that didn't opt in and people who blocked the sender");
-    await say("dj2", "!pushtest");
-    check(await waitFor(p, "fake push /fcm/send/dj2-phone [vapid ok ttl=300]: Push notifications are on"), "!pushtest reaches your devices even while you're in the room");
-    await sleep(1000);
-    check(said(await get("/")).some((t) => /dj2, sent a test notification to 1 device\./.test(t)), "and the bot says how many");
-    check(!/VAPID WRONG/.test(p.out), "every push carries a valid VAPID token for its push service");
-    await healthy(p);
-    p.kill();
-    await sleep(400);
-    const again = startBot("push", { PUSH_UA_KEY: ua.getPrivateKey().toString("base64url"), PUSH_AUTH: auth });
-    check(await waitFor(again, "push: on (keys from the database"), "a restart keeps the same keys");
-    check((await get("/pushKey")) === st.pushKey, "the published key stays the same");
-    return again;
-  },
-  async swap_suggestions() {
-    const flagged = (cid, name, code) => ({ type: 1, cid, name, flagged: { date: 1, code } });
-    await put("/", base({
-      queues: { dj1: { k1: yt("dead1", "Radiohead - Karma Police (HD)"), k2: yt("yt1") }, dj2: { s1: yt("yt2") } },
-      playlists: { dj2: { pl1: { name: "Faves", list: {
-        a: flagged("gone0000001", "Daft Punk - One More Time [Official Video]", 2),
-        b: flagged("offtheme001", "Daft Punk - One More Time", 10),
-        c: flagged("nomatch0001", "Nobody - Nothing At All", 2)
-      } } } }
-    }));
-    const p = startBot("swaps");
-    // the bot flags dead1 while playing and looks it up straight away
-    check(await waitFor(p, 'fake youtube music: search "Radiohead Karma Police" (songs)'), "a track flagged while playing is searched on YouTube Music right away");
-    await sleep(1500);
-    let st = await get("/");
-    const k = Object.values(st.queues.dj1).find((t) => t.cid === "dead1");
-    check(k && k.flagged && k.swap && k.swap.cid === "kpstudio001" && k.swap.album === "OK Computer",
-      "its swap is the audio track that can play (not the video, not the one that can't be embedded)");
-    // a mod starts the nightly run by hand
-    // (its own summary: the flagged-track lookup above logged one already;
-    // searches share one pace with that lookup, 2.5 s apart)
-    const runsBefore = (p.out.match(/swaps: \d+ flagged tracks? in /g) || []).length;
-    await say("boss", "!swapscan");
-    let scanned = false;
-    for (let i = 0; i < 200 && !scanned; i++) { scanned = (p.out.match(/swaps: \d+ flagged tracks? in /g) || []).length > runsBefore; if (!scanned) await sleep(100); }
-    check(scanned, "!swapscan runs the search");
-    await sleep(800);
-    st = await get("/");
-    const list = st.playlists.dj2.pl1.list;
-    check(list.a.swap && list.a.swap.cid === "omtstudio01", "a broken track in a playlist gets its swap");
-    check(!list.b.swap && !list.c.swap, "off-theme tracks and songs with no match get none");
-    check(!/search "Radiohead Karma Police"[^\n]*\n[\s\S]*search "Radiohead Karma Police"/.test(p.out), "a track that already has a swap isn't searched again");
-    check(Object.keys(st.swapCache || {}).length >= 2, "searches are remembered in swapCache");
-    const told = Object.values((st.notices || {}).dj2 || {});
-    check(told.length === 1 && told[0].kind === "swap" && /working copy on YouTube Music/.test(told[0].txt), "the playlist's owner gets one notice");
-    await say("dj1", "!swaps");
-    await sleep(800);
-    check(said(await get("/")).some((t) => /^Swaps \(nightly at 4:00, \d+ searches today\): .*new swap/.test(t)), "!swaps says how the last run went (and the day's searches)");
-    await healthy(p);
-    return p;
-  },
-  async youtube_music_sync() {
-    const k = (n) => "-NA0000000000000000" + n; // push keys from 2023, in order
-    await put("/", base({
-      playlists: { [BOT]: {
-        other: { name: "Crate", list: { x: yt("nogo_other1", "Left - Alone") } },
-        ytm: { name: "YOUTUBE MUSIC", list: {
-          [k(1)]: yt("nogo0000001", "Daft Punk - One More Time"), // gone: replaced
-          [k(2)]: { type: 1, cid: "nogo0000002", name: "Some Band - Off Theme", flagged: { date: 1, code: 10 } }, // someone's flag: left alone
-          [k(3)]: yt("chromeo0001", "Chromeo - 100%"),
-          [k(4)]: yt("chromeo0002", "Chromeo - 100%"), // the same song again, a second longer: goes
-          [k(5)]: yt("lose0000001", "Lose Control"), // saved by title only
-          [k(6)]: yt("nogo0000003", "Nobody - Nothing At All"), // gone, no copy: flagged, kept
-          [k(7)]: yt("mvideo00001", "Radiohead - Karma Police (Official Video)") // a music video: its audio track instead
-        } }
-      } }
-    }));
-    const p = startBot("ytm", { YTMUSIC_SYNC: "true", YTMUSIC_SOURCES: "2001=https://music.youtube.com/playlist?list=PLfakeyear2001&si=x, 2002=PLfakeyear2002, 2003=PLfakemissing1" });
-    // the first look after a start: it has never synced, so it syncs now
-    check(await waitFor(p, "youtube music: ", 30000), "the first sync starts on its own after a start");
-    check(await waitFor(p, "YouTube API unit", 30000), "and finishes");
-    await sleep(500);
-    let st = await get("/");
-    const list = st.playlists[BOT].ytm.list;
-    const byCid = Object.fromEntries(Object.values(list).map((t) => [t.cid, t]));
-    check(byCid.omtstudio01 && byCid.omtstudio01.name === "Daft Punk - One More Time" && !byCid.omtstudio01.flagged &&
-      byCid.omtstudio01.swappedFrom && byCid.omtstudio01.swappedFrom.cid === "nogo0000001", "a broken track is replaced with its YouTube Music copy");
-    check(byCid.nogo0000002 && byCid.nogo0000002.flagged.code === 10, "a track someone flagged stays as it was");
-    check(byCid.nogo0000003 && byCid.nogo0000003.flagged && byCid.nogo0000003.flagged.code === 2, "a broken track with no match stays, flagged");
-    check(byCid.chromeo0001 && !byCid.chromeo0002, "a duplicate goes; the earliest copy stays");
-    check(byCid.newsong0001 && byCid.newsong0001.name === "New Band - New Song" && byCid.newsong0001.duration === 210, "a new song from a year playlist is added");
-    check(!byCid.mixedsong01, "a DJ-mixed compilation track isn't added");
-    check(byCid.lose0000001 && byCid.lose0000001.name === "Young Franco - Lose Control", "a title-only track gets its artist");
-    check(!byCid.mvideo00001 && byCid.kpstudio001 && byCid.kpstudio001.name === "Radiohead - Karma Police" &&
-      byCid.kpstudio001.swappedFrom.cid === "mvideo00001", "a music video is swapped for its YouTube Music audio track");
-    check(Object.keys(list).length === 7 && Object.values(list).every((t) => t.added > 0), "7 tracks, each knows when it joined");
-    const other = st.playlists[BOT].other;
-    check(other.name === "Crate" && JSON.stringify(other.list) === JSON.stringify({ x: { cid: "nogo_other1", name: "Left - Alone", type: 1 } }), "the bot's other playlists aren't touched");
-    check(st.ytmSync && st.ytmSync.ok === true && st.ytmSync.at > 0, "the sync is remembered in the database");
-    check(/couldn't read the 2003 playlist PLfakemissing1/.test(p.out), "a playlist that can't be read is skipped and logged");
-    // chat: anyone can ask how it went; only mods start one
-    await say("dj1", "!ytmusic");
-    await say("dj1", "!ytsync");
-    await sleep(1200);
-    st = await get("/");
-    check(said(st).some((t) => /^YOUTUBE MUSIC \(daily at 5:00\): 1 broken track replaced, 1 still broken\b.*\b7 tracks\./.test(t) && t.length <= 240), "!ytmusic says how the last sync went, in one chat line");
-    check(said(st).some((t) => /^Only mods can start a sync/.test(t)), "!ytsync is for mods");
-    const syncs = () => (p.out.match(/youtube music: \d+ tracks checked[^\n]*/g) || []);
-    await say("boss", "!ytsync");
-    check(await waitFor(p, "Syncing my YOUTUBE MUSIC playlist"), "a mod's !ytsync starts one");
-    for (let i = 0; i < 150 && syncs().length < 2; i++) await sleep(100);
-    check(syncs().length === 2 && /0 broken tracks replaced, 1 with no match yet \(kept\); 0 new songs from 2 year playlists \(1 DJ-mixed skipped\); 0 duplicates removed; shuffled 7/.test(syncs()[1]),
-      "a second sync adds nothing and shuffles again");
-    // a restart soon after doesn't sync again
-    p.kill();
-    await sleep(400);
-    const again = startBot("ytm", { YTMUSIC_SYNC: "true", YTMUSIC_SOURCES: "PLfakeyear2001" });
-    await sleep(15000);
-    check(!/youtube music: \d/.test(again.out), "a restart within a day doesn't sync again");
-    await healthy(again);
-    return again;
-  },
-  async discover() {
-    // the song on the decks when the bot starts has ended: its play is logged
-    await put("/", base({ queues: { dj1: { k1: yt("yt1") }, dj2: { s1: yt("yt2") } },
-      users: Object.assign(base({}).users, { quiet: { username: "quiet", status: true, publicName: false } }),
-      discover: { chat: { msgs: [{ txt: "left over from before" }] } },
-      // visitors' reports (the site's js/telemetry.js): two weeks are kept
-      clientErrors: { old1: { m: "old", at: Date.now() - 15 * 86400000 }, new1: { m: "new", at: Date.now() - 86400000 } },
-      clientVitals: { old1: { lcp: 1, at: Date.now() - 15 * 86400000 }, new1: { lcp: 2, at: Date.now() - 86400000 } } }));
-    const p = startBot("discover", { YTMUSIC_SOURCES: "2026=PLfakeyear2001" });
-    check(await waitFor(p, "Listening now."), "bot says Listening now.");
-    await say("dj1", "this one is great");
-    await say("quiet", "hello from someone private");
-    await say("dj1", "!plays");
-    await sleep(12000);
-    const st = await get("/");
-    const week = Object.values((st.discover && st.discover.charts && st.discover.charts.week) || {}).find((c) => !c.final) || {};
-    check((week.rows || []).some((r) => r.cid === "old" && r.plays === 1 && r.dj === "dj2"), "the week's chart counts the play that just ended");
-    check(st.discover && st.discover.chartIds && st.discover.chartIds.week && Object.keys(st.discover.chartIds.week).length >= 2, "last week's chart is finished off too");
-    check(!(st.discover && st.discover.chat), "the retired chat peek is cleared, and members' messages aren't published");
-    check(st.discover && st.discover.new && Array.isArray(st.discover.new.tracks || []), "new releases are published");
-    check(JSON.stringify(Object.keys(st.clientErrors || {})) === '["new1"]' && JSON.stringify(Object.keys(st.clientVitals || {})) === '["new1"]',
-      "visitors' error and speed reports older than two weeks are pruned soon after a start (" + JSON.stringify([st.clientErrors, st.clientVitals]) + ")");
-    // a mod fixes that song's tags on the site: the published chart follows at once
-    const row = (week.rows || []).find((r) => r.cid === "old") || {};
-    const weekId = Object.keys(st.discover.charts.week).find((id) => !st.discover.charts.week[id].final);
-    await put("/globalTracks/1old/artist", "Fixed Artist");
-    await put("/globalTracks/1old/title", "Fixed Title");
-    await post("/tagLog", { k: "1old", a: "Fixed Artist", t: "Fixed Title", fa: row.a || "", ft: row.t || "", by: "boss", at: { ".sv": "timestamp" } });
-    await sleep(2500);
-    const fixed = ((await get("/discover/charts/week/" + weekId)) || { rows: [] }).rows.find((r) => r.cid === "old") || {};
-    check(fixed.a === "Fixed Artist" && fixed.t === "Fixed Title", "a mod's tag fix goes on the published chart right away (" + JSON.stringify(fixed) + ")");
-    await healthy(p);
-    return p;
-  },
-  async repeats() {
-    // the song that just ended (old), and another upload of a song played an
-    // hour ago, are passed over; they stay at the top of the list for later
-    // (keys like push keys, which sort before the one the played track gets)
-    await put("/", base({ queues: { dj1: { "-A1": yt("old", "Old - Old"), "-A2": yt("alt1", "Art - Played (Official Video)"), "-A3": yt("yt2", "Art - Fresh") }, dj2: { s1: yt("yt3") } },
-      songHistory: { h1: { type: 1, cid: "yt1", artist: "Art", title: "Played", when: Date.now() - 3600000, dj: "dj2" } } }));
-    const p = startBot("repeats");
-    await sleep(4000);
-    const st = await get("/");
-    check(st.songToPlay.cid === "yt2" && st.songToPlay.djid === "dj1", "the first song not played in the last 4 hours plays (" + st.songToPlay.cid + ")");
-    const order = Object.keys(st.queues.dj1).sort().map((k) => st.queues.dj1[k].cid);
-    check(JSON.stringify(order) === '["old","alt1","yt2"]', "the skipped songs keep their place at the top (" + order + ")");
-    const recent = st.playedRecently || {};
-    check(["1old", "1yt1", "1yt2"].every((id) => recent[id] && recent[id].u - recent[id].w === 4 * 3600000) && recent["1yt1"].n === "art played",
-      "playedRecently holds the plays for the site, each for 4 hours (" + Object.keys(recent) + ")");
-    const notes = Object.values((st.notices || {}).dj1 || {}).map((n) => n.txt);
-    check(notes.length === 1 && /^Skipped 2 songs the room heard in the last 4 hours \("Old - Old" and more\)\. Playing "Art - Fresh" instead\.$/.test(notes[0]),
-      "the DJ is told once what was skipped (" + notes + ")");
-    await healthy(p);
-    return p;
-  },
   async moderation() {
     // a song playing (dj1's), long tracks capped at 5 minutes, new accounts wait 10, a filtered word
     const old = Date.now() - 86400000;
@@ -1118,7 +456,7 @@ const scenarios = {
   }
 };
 
-// BOT_SHARD=2/3 runs every third scenario starting with the second, so CI can
+// BOT_SHARD=2/2 runs every second scenario starting with the second, so CI can
 // split them across jobs side by side (each job has its own emulators)
 const only = process.argv[2];
 const [shard, shards] = (process.env.BOT_SHARD || "1/1").split("/").map(Number);
