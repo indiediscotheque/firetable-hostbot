@@ -1396,6 +1396,49 @@ test("site health: database keys fold into one row, the browser's ResizeObserver
   assert.deepEqual(r2.problems, ["20× A script didn't load: js/chat.js"]);
 });
 
+test("site health: what a browser older than the site supports ran into is listed apart and never fails the run", async () => {
+  const errors = {
+    a: { m: health.TOO_OLD + ": Uncaught SyntaxError: Unexpected token ?", f: "js/helpers.js?v=0123456789", l: 1, c: 3736, b: "Chrome 57 / Android", p: "/", at: Date.UTC(2026, 11, 18) },
+    b: { m: health.TOO_OLD + ": Uncaught SyntaxError: Unexpected token ?", f: "js/helpers.js?v=0123456789", l: 1, c: 3736, b: "Chrome 89 / Android", p: "/music/new", at: Date.UTC(2026, 11, 19) },
+    c: { m: "boom", f: "js/chat.js?v=0123456789", l: 1, c: 50, b: "Chrome 158 / Windows", p: "/#live", at: Date.UTC(2026, 11, 20) }
+  };
+  // every script is still the version that failed
+  const r = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: true }) });
+  assert.deepEqual(r.problems, ["1× boom"], "only the error from a browser the site supports");
+  assert.match(r.markdown, /\| 1 \| boom \| js\/chat\.js \| \*\*yes\*\* \| 12-20 \| Chrome 158 \/ Windows \(1\) \| \/#live \(1\) \|/, "with the day it was last seen");
+  assert.match(r.markdown, /## In browsers older than the site supports/);
+  assert.match(r.markdown, /\| 2 \| Uncaught SyntaxError: Unexpected token \? \| js\/helpers\.js:1:3736 \| 12-19 \| Chrome 57 \/ Android \(1\), Chrome 89 \/ Android \(1\) \|/);
+  assert.ok(r.markdown.indexOf("## In browsers older") > r.markdown.indexOf("| 1 | boom"), "after the site's own errors");
+  const only = await health.report({ errors: { a: errors.a }, vitals: {}, days: 7, live: async () => ({ where: "", live: true }) });
+  assert.deepEqual(only.problems, []);
+  assert.match(only.markdown, /## Errors in the site's scripts\n\nNone reported\./);
+});
+
+test("site health: a paint is timed on pages that were looked at; older reports of unseen tabs are left out, and the spread says which", async () => {
+  // December 10 to 16: Discover on computers, a quarter of them tabs opened in the background (first paint 16 s and more)
+  const before = Date.UTC(2026, 11, 14), after = Date.UTC(2026, 11, 18);
+  const vitals = {};
+  for (let i = 0; i < 30; i++) vitals["s" + i] = { lcp: 2000 + i * 20, fcp: 1000 + i * 10, ttfb: 500, cls: 0, mob: false, view: "discover", at: before };
+  for (let i = 0; i < 12; i++) vitals["u" + i] = { lcp: 16000 + i * 1000, fcp: 16000 + i * 1000, ttfb: 500, cls: 0, mob: false, view: "discover", at: before };
+  for (let i = 0; i < 20; i++) vitals["l" + i] = { lcp: 1500, fcp: 800, ttfb: 500, cls: 0, mob: false, view: "live", at: before };
+  const r = await health.report({ errors: {}, vitals, days: 7, live: async () => ({ where: "", live: false }) });
+  assert.deepEqual(r.problems, [], "the 50 that were looked at: three quarters under 2.4 s");
+  assert.match(r.markdown, /\| computers \| 62 \| 2340 ms \(good\) /);
+  assert.match(r.markdown, /12 visits from before the site left those out \(December 17\) had a first paint over 10 s, and are left out of the paint timings here\./);
+  assert.match(r.markdown, /### Largest paint, visit by visit/);
+  assert.match(r.markdown, /\| computers, Discover \| 42 \| 30 \| 2\.3 s \| 2\.4 s \| 2\.5 s \| 0 \| 2\.6 s \|/, "42 visits, 30 with a paint that counts");
+  assert.match(r.markdown, /\| computers, Live \| 20 \| 20 \| 1\.5 s \| 1\.5 s \| 1\.5 s \| 0 \| 1\.5 s \|/);
+  assert.equal(health.counted(vitals.u0).lcp, undefined);
+  assert.equal(health.counted(vitals.u0).ttfb, 500, "the rest of the visit's report stays");
+  assert.equal(health.counted(vitals.s0), vitals.s0);
+
+  // the same timings reported since: the site only sends a paint it saw, so a late one is a slow page
+  Object.keys(vitals).forEach((k) => { vitals[k] = Object.assign({}, vitals[k], { at: after }); });
+  const now = await health.report({ errors: {}, vitals, days: 7, live: async () => ({ where: "", live: false }) });
+  assert.doesNotMatch(now.markdown, /left out of the paint timings/);
+  assert.match(now.markdown, /\| computers, Discover \| 42 \| 42 \| 2\.4 s \| 17 s \| 23 s \| 12 \| 27 s \|/, "every one counts, and the spread shows the twelve far out");
+});
+
 // ─── Seasons from the site (lib/seasons.js) ─────────────────────────────────
 const seasons = require("../lib/seasons.js");
 
