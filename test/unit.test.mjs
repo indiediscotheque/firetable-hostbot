@@ -1414,6 +1414,57 @@ test("site health: what a browser older than the site supports ran into is liste
   assert.match(only.markdown, /## Errors in the site's scripts\n\nNone reported\./);
 });
 
+test("site health: reports from before the site said so are told by the browser's version; one browser the site supports makes it the site's", async () => {
+  assert.equal(health.belowFloor("Chrome 89 / Android"), true);
+  assert.equal(health.belowFloor("Chrome 57 / Android"), true);
+  assert.equal(health.belowFloor("Chrome 93 / Windows"), false);
+  assert.equal(health.belowFloor("Safari 15.3 / iPadOS"), true);
+  assert.equal(health.belowFloor("Safari 15.6 / iPadOS"), false, "the iPads the site is kept working on");
+  assert.equal(health.belowFloor("Firefox 91 / Linux"), true);
+  assert.equal(health.belowFloor("other / other"), false, "unknown isn't old");
+  const cascade = (id, b) => ({ m: "Uncaught SyntaxError: Unexpected token ?", f: "js/helpers.js?v=0123456789", l: 1, c: 3736, b, p: "/", at: Date.UTC(2026, 11, 10) + id });
+  let r = await health.report({ errors: { a: cascade(1, "Chrome 89 / Android"), b: cascade(2, "Chrome 57 / Android") }, vitals: {}, days: 7, live: async () => ({ where: "js/helpers.js:246", live: true }) });
+  assert.deepEqual(r.problems, []);
+  assert.match(r.markdown, /## In browsers older than the site supports/);
+  assert.match(r.markdown, /\| 2 \| Uncaught SyntaxError: Unexpected token \? \| js\/helpers\.js:1:3736 \| 12-10 \|/);
+  r = await health.report({ errors: { a: cascade(1, "Chrome 89 / Android"), b: cascade(2, "Safari 15.6 / iPadOS") }, vitals: {}, days: 7, live: async () => ({ where: "js/helpers.js:246", live: true }) });
+  assert.deepEqual(r.problems, ["2× Uncaught SyntaxError: Unexpected token ?"], "an iPad the site supports can't read the script: the site's to fix");
+});
+
+test("site health: an error that keeps arriving after its script was replaced is said (pages older than the script)", async () => {
+  // December 2026: new scripts went up under library pages a deploy couldn't rebuild. Every page's
+  // script failed for 30 hours, each report naming the old version its page asked for.
+  const H = 3600000, replaced = Date.UTC(2026, 11, 14, 23, 11), now = Date.UTC(2026, 11, 16, 17);
+  const group = (times) => health.groupErrors(Object.fromEntries(times.map((t, i) => ["e" + i, { m: "boom", f: "js/firetable.js?v=86c4b27b44", l: 2, c: 119, at: t }])))[0];
+  const every3h = Array.from({ length: 12 }, (x, i) => replaced + (i + 1) * 3 * H);
+  assert.equal(health.arrivingSince(group(every3h), replaced, now), 12);
+  assert.equal(health.arrivingSince(group(every3h.slice(0, 9)), replaced, now), 0, "a few: tabs left open since before the change");
+  assert.equal(health.arrivingSince(group(every3h.map((t) => t - 40 * H)), replaced, now), 0, "from before the change: the version that was replaced");
+  assert.equal(health.arrivingSince(group(every3h), replaced, now + 72 * H), 0, "none for two days: it stopped");
+  assert.equal(health.arrivingSince(group(every3h), null, now), 0, "the server doesn't say when: no telling");
+
+  const errors = Object.fromEntries(every3h.map((t, i) => ["e" + i, { m: "boom", f: "js/firetable.js?v=86c4b27b44", l: 2, c: 119, b: "Chrome 154 / Windows", p: "/music/artists", at: t }]));
+  const r = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: true, arriving: 12 }) });
+  assert.deepEqual(r.problems, ["12× boom (12× since its script was replaced: are pages older than the script being served?)"]);
+  assert.match(r.markdown, /\| 12 \| boom \| js\/firetable\.js \| \*\*replaced, yet 12× since\*\*: pages older than the script\? \| 12-16 \|/);
+
+  // the live copy: its source map while it's the version reported, and when it last changed either way
+  const realFetch = globalThis.fetch;
+  const code = "var a=1;\n//# sourceMappingURL=firetable.js.map?v=1";
+  const v = (await import("node:crypto")).createHash("sha256").update(code).digest("hex").slice(0, 10);
+  globalThis.fetch = async (url) => (/\.map/.test(String(url)) ? Response.json({ mappings: "AAAA", sources: ["../js/firetable.js"] })
+    : new Response(code, { headers: { "Last-Modified": new Date(replaced).toUTCString() } }));
+  try {
+    const same = await health.liveCopy("https://room.example/", "js/firetable.js", v, {});
+    assert.deepEqual(same.map.sources, ["../js/firetable.js"]);
+    const other = await health.liveCopy("https://room.example/", "js/firetable.js", "86c4b27b44", {});
+    assert.equal(other.map, null, "another version is live");
+    assert.equal(other.modified, replaced, "since when");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("site health: a paint is timed on pages that were looked at; older reports of unseen tabs are left out, and the spread says which", async () => {
   // December 10 to 16: Discover on computers, a quarter of them tabs opened in the background (first paint 16 s and more)
   const before = Date.UTC(2026, 11, 14), after = Date.UTC(2026, 11, 18);

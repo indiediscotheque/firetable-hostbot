@@ -10,9 +10,11 @@
 //   - what browsers older than the site supports ran into, apart: theirs to
 //     update, not the site's to fix
 // Prints Markdown (and writes it to the GitHub job summary). Exits 1 when the
-// site needs a look: an error in a script that's still live, or a vital
-// rated poor over enough visits, or a script that didn't load on that many
-// (fewer: visitors' connections). Run by .github/workflows/site-health.yml;
+// site needs a look: an error in a script that's still live, one that keeps
+// arriving after its script was replaced (pages older than the script are
+// being served), a vital rated poor over enough visits, or a script that
+// didn't load on that many (fewer: visitors' connections). Run by
+// .github/workflows/site-health.yml;
 // by hand: node tools/site-health.js [--days 7]  (needs the bot's .env and
 // SITE_URL for the source maps).
 "use strict";
@@ -85,27 +87,46 @@ function splitFile(f) {
 }
 
 /**
- * The live copy of a script and its source map, when it's still the version
- * a report came from. null otherwise (a newer deploy replaced it).
+ * The live copy of a script: its source map when it's still the version a
+ * report came from (null: a newer deploy replaced it), and when the live
+ * copy was last changed (the server's Last-Modified; null when it doesn't say).
+ * @returns {Promise<{map: Object|null, modified: number|null}>}
  */
-async function liveMap(site, path, v, cache) {
+async function liveCopy(site, path, v, cache) {
   var key = path + "?" + v;
   if (key in cache) return cache[key];
-  cache[key] = null;
+  var out = cache[key] = { map: null, modified: null };
   try {
     var res = await fetch(new URL(path, site), { signal: AbortSignal.timeout(30000) });
-    if (!res.ok) return null;
+    if (!res.ok) return out;
+    var when = Date.parse(res.headers.get("last-modified") || "");
+    if (isFinite(when)) out.modified = when;
     var code = await res.text();
-    if (crypto.createHash("sha256").update(code).digest("hex").slice(0, 10) !== v) return null;
+    if (crypto.createHash("sha256").update(code).digest("hex").slice(0, 10) !== v) return out;
     var ref = /\/\/# sourceMappingURL=(\S+)\s*$/.exec(code);
-    if (!ref) return null;
+    if (!ref) return out;
     var mres = await fetch(new URL(ref[1], new URL(path, site)), { signal: AbortSignal.timeout(30000) });
-    if (!mres.ok) return null;
-    cache[key] = await mres.json();
-  } catch (e) {
-    cache[key] = null;
-  }
-  return cache[key];
+    if (mres.ok) out.map = await mres.json();
+  } catch (e) { /* unreadable: as if replaced */ }
+  return out;
+}
+
+// An error whose script was replaced is done with, unless it keeps arriving:
+// this many reports made well after the live copy went up, the newest within
+// the last days, means pages older than the script are still being served
+// (a deploy that put new scripts under pages it couldn't rebuild: every
+// library page's script failed for 30 hours in December 2026, and each report
+// named the old version). A tab left open since before the change reports
+// once, so a few are expected.
+var STILL_ARRIVING = 10;
+var AFTER_REPLACED = 2 * 60 * 60 * 1000;
+var RECENT = 48 * 60 * 60 * 1000;
+
+/** How many of an error's reports came well after its script's live copy was last changed (0: not still arriving). */
+function arrivingSince(g, modified, now) {
+  if (!modified || !(g.last > now - RECENT)) return 0;
+  var n = (g.times || []).filter(function(t) { return t > modified + AFTER_REPLACED; }).length;
+  return n >= STILL_ARRIVING ? n : 0;
 }
 
 // ─── Summaries ──────────────────────────────────────────────────────────────
@@ -179,6 +200,12 @@ var DIDNT_LOAD = "A script didn't load";
 // (tools/minify.mjs in firetable-user: Safari 15.4 and its day's Chrome and
 // Firefox), which can't read its scripts: the browser's to update
 var TOO_OLD = "This browser is older than the site supports";
+// the same floor by version, for a browser as the site names it ("Chrome 89 / Android")
+var FLOOR = { Chrome: 93, Edge: 93, Firefox: 92, Safari: 15.4, Opera: 79, Samsung: 17 };
+function belowFloor(browser) {
+  var m = /^(\w+) (\d+(?:\.\d+)?) \//.exec(String(browser || ""));
+  return !!(m && FLOOR[m[1]] && Number(m[2]) < FLOOR[m[1]]);
+}
 
 /** A database key in a message (chatData/-Nx…/reactions) as <key>, so one error is one row. */
 function foldKeys(m) {
@@ -197,13 +224,19 @@ function groupErrors(reports) {
     if (NOT_OURS.test(m)) return;
     var file = splitFile(r.f);
     var key = [m, file.path, r.l, r.c].join("|");
-    var g = groups[key] || (groups[key] = { m: m, old: m.indexOf(TOO_OLD) === 0, path: file.path, v: file.v, l: r.l || 0, c: r.c || 0, st: r.st || "", count: 0, last: 0, browsers: {}, pages: {} });
+    var g = groups[key] || (groups[key] = { m: m, old: m.indexOf(TOO_OLD) === 0, path: file.path, v: file.v, l: r.l || 0, c: r.c || 0, st: r.st || "", count: 0, last: 0, times: [], browsers: {}, pages: {} });
     g.count++;
+    g.times.push(r.at || 0);
     if ((r.at || 0) > g.last) { g.last = r.at || 0; g.v = file.v; g.st = r.st || g.st; }
     if (r.b) g.browsers[r.b] = (g.browsers[r.b] || 0) + 1;
     if (r.p) g.pages[r.p] = (g.pages[r.p] || 0) + 1;
   });
-  return Object.values(groups).sort(function(a, b) { return b.count - a.count || b.last - a.last; });
+  return Object.values(groups).map(function(g) {
+    // reports from before the site said so itself: every browser that sent it is older than the floor
+    var names = Object.keys(g.browsers);
+    if (!g.old && names.length && names.every(belowFloor)) g.old = true;
+    return g;
+  }).sort(function(a, b) { return b.count - a.count || b.last - a.last; });
 }
 
 /**
@@ -256,8 +289,8 @@ async function errorRows(groups, d, problems) {
     var g = groups[i];
     var unloaded = g.m === DIDNT_LOAD;
     var at = unloaded ? { where: g.path, live: g.count >= MIN_VISITS } : await d.live(g);
-    if (at.live) problems.push(g.count + "× " + g.m + (unloaded ? ": " + g.path : ""));
-    lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.live ? "**yes**" : "no, since replaced") + " | " +
+    if (at.live) problems.push(g.count + "× " + g.m + (unloaded ? ": " + g.path : at.arriving ? " (" + at.arriving + "× since its script was replaced: are pages older than the script being served?)" : ""));
+    lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.arriving ? "**replaced, yet " + at.arriving + "× since**: pages older than the script?" : at.live ? "**yes**" : "no, since replaced") + " | " +
       day(g.last) + " | " + esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
   }
   if (groups.length > 40) lines.push("", "…and " + (groups.length - 40) + " more.");
@@ -271,7 +304,8 @@ function oldRows(groups) {
     "The site's scripts are written for Safari 15.4 (2022) and the Chrome and Firefox of its day; an older browser can't read them, and is told so on the page. Theirs to update, nothing to fix here, unless a browser in this list is one the site should still run in.", "",
     "| times | what it ran into | where | last seen | browsers | pages |", "|---:|---|---|---|---|---|"];
   groups.slice(0, 15).forEach(function(g) {
-    lines.push("| " + g.count + " | " + esc(g.m.slice(TOO_OLD.length).replace(/^:\s*/, "")).slice(0, 160) + " | " + esc(g.path + (g.l ? ":" + g.l + ":" + g.c : "")) + " | " + day(g.last) + " | " +
+    var what = g.m.indexOf(TOO_OLD) === 0 ? g.m.slice(TOO_OLD.length).replace(/^:\s*/, "") : g.m;
+    lines.push("| " + g.count + " | " + esc(what).slice(0, 160) + " | " + esc(g.path + (g.l ? ":" + g.l + ":" + g.c : "")) + " | " + day(g.last) + " | " +
       esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
   });
   return lines.concat("");
@@ -294,7 +328,9 @@ function vitalRows(vit, problems) {
 
 /**
  * The report and whether the site needs a look.
- * @param {{errors: Object, vitals: Object, days: number, live: function(Object): Promise<{where: string, live: boolean}>}} d
+ * @param {{errors: Object, vitals: Object, days: number, live: function(Object): Promise<{where: string, live: boolean, arriving?: number}>}} d
+ *   live(group): where in the source, whether that script is still the live
+ *   one, and (replaced, yet still arriving) how many reports since
  */
 async function report(d) {
   var problems = [];
@@ -329,12 +365,13 @@ async function main() {
     live: async function(g) {
       var where = g.path + ":" + g.l + ":" + g.c;
       if (!site || !g.v || !/^(js|embed)\//.test(g.path)) return { where: where, live: !g.v };
-      var map = await liveMap(site, g.path, g.v, maps);
-      if (!map) {
-        // a different copy is live now: was this one replaced, or is the site's copy unreadable?
-        return { where: where, live: false };
+      var copy = await liveCopy(site, g.path, g.v, maps);
+      if (!copy.map) {
+        // a different copy is live now: done with, unless it keeps arriving
+        var n = arrivingSince(g, copy.modified, Date.now());
+        return { where: where, live: n > 0, arriving: n };
       }
-      var o = originalPosition(map, g.l, g.c);
+      var o = originalPosition(copy.map, g.l, g.c);
       return { where: o ? o.source.replace(/^(\.\.\/)+/, "") + ":" + o.line + (o.name ? " (" + o.name + ")" : "") : where, live: true };
     }
   });
@@ -353,4 +390,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main: main, spread: spread, under: under, counted: counted, TOO_OLD: TOO_OLD, foldKeys: foldKeys, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
+module.exports = { main: main, spread: spread, under: under, counted: counted, TOO_OLD: TOO_OLD, belowFloor: belowFloor, arrivingSince: arrivingSince, liveCopy: liveCopy, foldKeys: foldKeys, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
