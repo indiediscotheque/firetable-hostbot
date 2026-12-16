@@ -1,11 +1,11 @@
 {
   "name": "firetable-hostbot-tests",
   "private": true,
-  "description": "Tests for firetable-hostbot: the tag engine and play history toolkit, database rules and the bot itself in the Firebase emulators, and the auto-update script. Never installed on the bot server.",
+  "description": "Tests for firetable-hostbot, only of what the room can't do without (CLAUDE.md, \"Tests\"): the database rules and the bot itself in the Firebase emulators, the auto-update script, what the bot and its tools read from the database, and the year-end countdown. Never installed on the bot server.",
   "scripts": {
     "test": "npm run lint && npm run typecheck && npm run size && npm run test:unit && npm run test:history && npm run test:rules && npm run test:bot && npm run test:auto-update",
     "lint": "cd .. && test/node_modules/.bin/eslint app.js lib tools",
-    "test:unit": "node --test unit.test.mjs db-usage.test.mjs push-later.test.mjs restarts.test.mjs name-refs.test.mjs diff-paths.test.mjs discover-play.test.mjs tag-fixes.test.mjs weather.test.mjs ytmsync.test.mjs discover.test.mjs ytplaylists.test.mjs imports.test.mjs spotify.test.mjs social.test.mjs repeats.test.mjs moderation.test.mjs autodj.test.mjs swap-deep.test.mjs cards.test.mjs card-drops.test.mjs card-rules.test.mjs card-extras.test.mjs themevote.test.mjs away.test.mjs say.test.mjs flagged.test.mjs countdown.test.mjs release.test.mjs lastfm-auth.test.mjs room-stats.test.mjs",
+    "test:unit": "node --test unit.test.mjs db-usage.test.mjs restarts.test.mjs name-refs.test.mjs diff-paths.test.mjs flagged.test.mjs discover.test.mjs discover-play.test.mjs tag-fixes.test.mjs room-stats.test.mjs ytmsync.test.mjs countdown.test.mjs",
     "test:history": "node --test history.test.mjs",
     "test:rules": "cd .. && firebase emulators:exec --only database,auth --project demo-ft \"node test/rules.test.mjs\"",
     "test:bot": "cd .. && firebase emulators:exec --only database,auth --project demo-ft \"node test/bot.test.mjs\"",

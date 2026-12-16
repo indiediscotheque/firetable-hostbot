@@ -1,16 +1,19 @@
-# Checks every pull request and every push to master:
+# Checks every pull request and every push to master. Only what the room
+# can't do without is tested (CLAUDE.md, "Tests"):
 #   - app.js, the auto-update script and firebase-rules.json parse
-#   - ESLint on app.js, lib/ and tools/, their types (tsc against the JSDoc
-#     comments, jsconfig.json), and unit tests of its small helpers
-#   - the tag matcher and the play history toolkit (tools/history) on sample
-#     ADAM / Last.fm / Firebase exports
+#   - ESLint on app.js, lib/ and tools/, and their types (tsc against the
+#     JSDoc comments, jsconfig.json)
+#   - what the bot and its tools read from the database and how often, what
+#     they must never post, run or publish, and the year-end countdown
+#   - the play history toolkit (tools/history): a mod's fix kept, a publish
+#     undone, the countdown's list, what a run reads
 #   - the database rules refuse what they should and allow what the site and
 #     bot write (Firebase emulator)
-#   - the bot itself, against the emulators with fake YouTube / SoundCloud /
-#     push-service answers: outages, broken tracks, skips, commands, names,
-#     push notifications, the YOUTUBE MUSIC playlist sync, restarts
+#   - the bot itself, against the emulators with fake YouTube / SoundCloud
+#     answers: outages, broken tracks, skips, restarts, names, ranks, the
+#     play log, the mods' tools, long lists read a page at a time
 #   - the auto-update script: updates, rollbacks and dependency installs
-# The bot's scenarios (the slowest part by far) run as three jobs beside the
+# The bot's scenarios (the slowest part by far) run as two jobs beside the
 # rest (BOT_SHARD in test/bot.test.mjs), each with its own emulators.
 # Run the same on your computer (needs Java 21 for the emulators):
 #   npm ci && cd test && npm ci && npm test
@@ -73,7 +76,7 @@ jobs:
       - name: Unit tests
         run: cd test && npm run test:unit
 
-      - name: Tag matching and play history toolkit
+      - name: Play history toolkit
         run: cd test && npm run test:history
 
       # The emulators need Java 21, which the runner has installed
@@ -86,13 +89,13 @@ jobs:
         run: cd test && npm run test:auto-update
 
   bot:
-    name: bot (${{ matrix.shard }}/3)
+    name: bot (${{ matrix.shard }}/2)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -113,7 +116,7 @@ jobs:
 
       - name: The bot in the emulators
         env:
-          BOT_SHARD: ${{ matrix.shard }}/3
+          BOT_SHARD: ${{ matrix.shard }}/2
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64" PATH="$JAVA_HOME_21_X64/bin:$PATH"
           cd test && npm run test:bot
