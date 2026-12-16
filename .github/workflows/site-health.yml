@@ -3,7 +3,9 @@
 # source, and how fast visits felt (Web Vitals on phones and computers). The
 # report is on the run's summary page. The run fails, so GitHub emails, when
 # the site needs a look: an error in a script that's still live, or a vital
-# rated poor over 20 or more visits (tools/site-health.js).
+# rated poor over 20 or more visits (tools/site-health.js). What a browser
+# older than the site supports ran into is listed apart and never fails it,
+# and a paint is timed only on pages that were being looked at.
 # Every Monday, and by hand: Actions → Site health → Run workflow.
 # Needs the repository secrets the Play history workflow has (FIREBASE_KEY,
 # FIREBASE_DB, FIRETABLE_USER, FIRETABLE_PASS: it reads as the bot). The

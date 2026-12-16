@@ -5,11 +5,16 @@
 //     source (from the deployed source maps, when the file is still the
 //     version that failed)
 //   - how fast visits felt: the 75th percentile of each Web Vital, on phones
-//     and on computers, rated as Google rates them
+//     and on computers, rated as Google rates them, and each paint timing
+//     visit by visit (slow for everyone, or a few visits far out?)
+//   - what browsers older than the site supports ran into, apart: theirs to
+//     update, not the site's to fix
 // Prints Markdown (and writes it to the GitHub job summary). Exits 1 when the
-// site needs a look: an error in a script that's still live, or a vital
-// rated poor over enough visits, or a script that didn't load on that many
-// (fewer: visitors' connections). Run by .github/workflows/site-health.yml;
+// site needs a look: an error in a script that's still live, one that keeps
+// arriving after its script was replaced (pages older than the script are
+// being served), a vital rated poor over enough visits, or a script that
+// didn't load on that many (fewer: visitors' connections). Run by
+// .github/workflows/site-health.yml;
 // by hand: node tools/site-health.js [--days 7]  (needs the bot's .env and
 // SITE_URL for the source maps).
 "use strict";
@@ -24,6 +29,14 @@ var VITALS = {
   ttfb: { label: "Server response", unit: "ms", good: 800, poor: 1800 }
 };
 var MIN_VISITS = 20; // fewer visits than this: too few to call a vital poor
+// A paint this late (ms) isn't a slow page: it's a tab opened in the
+// background, painted when someone first looked at it.
+var FAR_OUT = 10000;
+// Until this moment the site timed those too (js/telemetry.js leaves them out
+// since, as Google's Web Vitals do). Reports from before it have their paint
+// timings left out when the first paint was that late. Reports are kept two
+// weeks: this rule can go in January 2027.
+var TIMED_UNSEEN_UNTIL = Date.UTC(2026, 11, 17);
 
 // ─── Source maps ────────────────────────────────────────────────────────────
 var B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -74,27 +87,46 @@ function splitFile(f) {
 }
 
 /**
- * The live copy of a script and its source map, when it's still the version
- * a report came from. null otherwise (a newer deploy replaced it).
+ * The live copy of a script: its source map when it's still the version a
+ * report came from (null: a newer deploy replaced it), and when the live
+ * copy was last changed (the server's Last-Modified; null when it doesn't say).
+ * @returns {Promise<{map: Object|null, modified: number|null}>}
  */
-async function liveMap(site, path, v, cache) {
+async function liveCopy(site, path, v, cache) {
   var key = path + "?" + v;
   if (key in cache) return cache[key];
-  cache[key] = null;
+  var out = cache[key] = { map: null, modified: null };
   try {
     var res = await fetch(new URL(path, site), { signal: AbortSignal.timeout(30000) });
-    if (!res.ok) return null;
+    if (!res.ok) return out;
+    var when = Date.parse(res.headers.get("last-modified") || "");
+    if (isFinite(when)) out.modified = when;
     var code = await res.text();
-    if (crypto.createHash("sha256").update(code).digest("hex").slice(0, 10) !== v) return null;
+    if (crypto.createHash("sha256").update(code).digest("hex").slice(0, 10) !== v) return out;
     var ref = /\/\/# sourceMappingURL=(\S+)\s*$/.exec(code);
-    if (!ref) return null;
+    if (!ref) return out;
     var mres = await fetch(new URL(ref[1], new URL(path, site)), { signal: AbortSignal.timeout(30000) });
-    if (!mres.ok) return null;
-    cache[key] = await mres.json();
-  } catch (e) {
-    cache[key] = null;
-  }
-  return cache[key];
+    if (mres.ok) out.map = await mres.json();
+  } catch (e) { /* unreadable: as if replaced */ }
+  return out;
+}
+
+// An error whose script was replaced is done with, unless it keeps arriving:
+// this many reports made well after the live copy went up, the newest within
+// the last days, means pages older than the script are still being served
+// (a deploy that put new scripts under pages it couldn't rebuild: every
+// library page's script failed for 30 hours in December 2026, and each report
+// named the old version). A tab left open since before the change reports
+// once, so a few are expected.
+var STILL_ARRIVING = 10;
+var AFTER_REPLACED = 2 * 60 * 60 * 1000;
+var RECENT = 48 * 60 * 60 * 1000;
+
+/** How many of an error's reports came well after its script's live copy was last changed (0: not still arriving). */
+function arrivingSince(g, modified, now) {
+  if (!modified || !(g.last > now - RECENT)) return 0;
+  var n = (g.times || []).filter(function(t) { return t > modified + AFTER_REPLACED; }).length;
+  return n >= STILL_ARRIVING ? n : 0;
 }
 
 // ─── Summaries ──────────────────────────────────────────────────────────────
@@ -102,6 +134,49 @@ function p75(values) {
   if (!values.length) return null;
   var s = values.slice().sort(function(a, b) { return a - b; });
   return s[Math.min(s.length - 1, Math.ceil(s.length * 0.75) - 1)];
+}
+
+/** The value a share of visits (0.5: half) came in under. */
+function under(values, share) {
+  if (!values.length) return null;
+  var s = values.slice().sort(function(a, b) { return a - b; });
+  return s[Math.min(s.length - 1, Math.ceil(s.length * share) - 1)];
+}
+
+/**
+ * A paint timing visit by visit: phones and computers, on Live and on
+ * Discover. Slow for everyone, or a few visits far out?
+ * @param {Object} reports - clientVitals
+ * @param {string} name - "lcp" or "fcp"
+ * @returns {Array<{who: string, visits: number, n: number, half: number, most: number, nearlyAll: number, far: number, slowest: number}>}
+ */
+function spread(reports, name) {
+  var rows = {};
+  Object.values(reports || {}).forEach(function(r) {
+    r = counted(r);
+    if (!r) return;
+    var who = (r.mob ? "phones" : "computers") + ", " + (r.view === "discover" ? "Discover" : "Live");
+    var row = rows[who] || (rows[who] = { who: who, visits: 0, values: [] });
+    row.visits++;
+    if (typeof r[name] === "number") row.values.push(r[name]);
+  });
+  return Object.keys(rows).sort().map(function(who) {
+    var v = rows[who].values;
+    return { who: who, visits: rows[who].visits, n: v.length, half: under(v, 0.5), most: under(v, 0.75), nearlyAll: under(v, 0.9),
+      far: v.filter(function(x) { return x > FAR_OUT; }).length, slowest: v.length ? Math.max.apply(null, v) : null };
+  });
+}
+
+function secs(ms) { return ms == null ? "–" : ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s"; }
+
+function spreadRows(reports, name) {
+  var rows = spread(reports, name);
+  if (!rows.length) return [];
+  var lines = ["", "### " + VITALS[name].label + ", visit by visit", "", "| | visits | measured | half under | 3 in 4 under | 9 in 10 under | over " + FAR_OUT / 1000 + " s | slowest |", "|---|---:|---:|---:|---:|---:|---:|---:|"];
+  rows.forEach(function(r) {
+    lines.push("| " + r.who + " | " + r.visits + " | " + r.n + " | " + secs(r.half) + " | " + secs(r.most) + " | " + secs(r.nearlyAll) + " | " + r.far + " | " + secs(r.slowest) + " |");
+  });
+  return lines;
 }
 
 function rate(name, value) {
@@ -121,6 +196,16 @@ var NOT_OURS = /ResizeObserver loop/i;
 // what the site says when one of its own scripts didn't load (js/telemetry.js):
 // the visitor's connection or the host, not the code, unless it's most visits
 var DIDNT_LOAD = "A script didn't load";
+// what it puts before an error from a browser older than it supports
+// (tools/minify.mjs in firetable-user: Safari 15.4 and its day's Chrome and
+// Firefox), which can't read its scripts: the browser's to update
+var TOO_OLD = "This browser is older than the site supports";
+// the same floor by version, for a browser as the site names it ("Chrome 89 / Android")
+var FLOOR = { Chrome: 93, Edge: 93, Firefox: 92, Safari: 15.4, Opera: 79, Samsung: 17 };
+function belowFloor(browser) {
+  var m = /^(\w+) (\d+(?:\.\d+)?) \//.exec(String(browser || ""));
+  return !!(m && FLOOR[m[1]] && Number(m[2]) < FLOOR[m[1]]);
+}
 
 /** A database key in a message (chatData/-Nx…/reactions) as <key>, so one error is one row. */
 function foldKeys(m) {
@@ -139,13 +224,31 @@ function groupErrors(reports) {
     if (NOT_OURS.test(m)) return;
     var file = splitFile(r.f);
     var key = [m, file.path, r.l, r.c].join("|");
-    var g = groups[key] || (groups[key] = { m: m, path: file.path, v: file.v, l: r.l || 0, c: r.c || 0, st: r.st || "", count: 0, last: 0, browsers: {}, pages: {} });
+    var g = groups[key] || (groups[key] = { m: m, old: m.indexOf(TOO_OLD) === 0, path: file.path, v: file.v, l: r.l || 0, c: r.c || 0, st: r.st || "", count: 0, last: 0, times: [], browsers: {}, pages: {} });
     g.count++;
+    g.times.push(r.at || 0);
     if ((r.at || 0) > g.last) { g.last = r.at || 0; g.v = file.v; g.st = r.st || g.st; }
     if (r.b) g.browsers[r.b] = (g.browsers[r.b] || 0) + 1;
     if (r.p) g.pages[r.p] = (g.pages[r.p] || 0) + 1;
   });
-  return Object.values(groups).sort(function(a, b) { return b.count - a.count || b.last - a.last; });
+  return Object.values(groups).map(function(g) {
+    // reports from before the site said so itself: every browser that sent it is older than the floor
+    var names = Object.keys(g.browsers);
+    if (!g.old && names.length && names.every(belowFloor)) g.old = true;
+    return g;
+  }).sort(function(a, b) { return b.count - a.count || b.last - a.last; });
+}
+
+/**
+ * A visit's report as it counts: one from before the site left unseen tabs
+ * out, whose first paint came that late, without its paint timings.
+ */
+function counted(r) {
+  if (!r || !(r.at < TIMED_UNSEEN_UNTIL) || !(r.fcp > FAR_OUT)) return r;
+  var o = Object.assign({}, r);
+  delete o.fcp;
+  delete o.lcp;
+  return o;
 }
 
 /**
@@ -155,6 +258,7 @@ function groupErrors(reports) {
 function vitalsBy(reports) {
   var rows = { phones: [], computers: [], all: [] };
   Object.values(reports || {}).forEach(function(r) {
+    r = counted(r);
     if (!r) return;
     rows.all.push(r);
     rows[r.mob ? "phones" : "computers"].push(r);
@@ -176,44 +280,71 @@ function top(counts, n) {
     .map(function(k) { return k + " (" + counts[k] + ")"; }).join(", ");
 }
 
-/**
- * The report and whether the site needs a look.
- * @param {{errors: Object, vitals: Object, days: number, live: function(Object): Promise<{where: string, live: boolean}>}} d
- */
-async function report(d) {
-  var lines = [];
-  var problems = [];
-  var groups = groupErrors(d.errors);
-  var vit = vitalsBy(d.vitals);
-  lines.push("# Site health: the last " + d.days + " days", "");
-  lines.push("## Errors in the site's scripts", "");
-  if (!groups.length) lines.push("None reported.", "");
-  else {
-    lines.push("| times | error | where | still live | browsers | pages |", "|---:|---|---|---|---|---|");
-    for (var i = 0; i < groups.length && i < 40; i++) {
-      var g = groups[i];
-      var unloaded = g.m === DIDNT_LOAD;
-      var at = unloaded ? { where: g.path, live: g.count >= MIN_VISITS } : await d.live(g);
-      if (at.live) problems.push(g.count + "× " + g.m + (unloaded ? ": " + g.path : ""));
-      lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.live ? "**yes**" : "no, since replaced") + " | " +
-        esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
-    }
-    if (groups.length > 40) lines.push("", "…and " + (groups.length - 40) + " more.");
-    lines.push("");
+function day(ms) { return ms ? new Date(ms).toISOString().slice(5, 10) : "?"; }
+
+/** The site's own errors, most reported first: the table, and what's a problem (pushed to `problems`). */
+async function errorRows(groups, d, problems) {
+  var lines = ["| times | error | where | still live | last seen | browsers | pages |", "|---:|---|---|---|---|---|---|"];
+  for (var i = 0; i < groups.length && i < 40; i++) {
+    var g = groups[i];
+    var unloaded = g.m === DIDNT_LOAD;
+    var at = unloaded ? { where: g.path, live: g.count >= MIN_VISITS } : await d.live(g);
+    if (at.live) problems.push(g.count + "× " + g.m + (unloaded ? ": " + g.path : at.arriving ? " (" + at.arriving + "× since its script was replaced: are pages older than the script being served?)" : ""));
+    lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.arriving ? "**replaced, yet " + at.arriving + "× since**: pages older than the script?" : at.live ? "**yes**" : "no, since replaced") + " | " +
+      day(g.last) + " | " + esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
   }
-  lines.push("## How fast visits felt (75th percentile)", "");
-  lines.push("| | visits | " + Object.keys(VITALS).map(function(n) { return VITALS[n].label; }).join(" | ") + " |",
-    "|---|---:|" + Object.keys(VITALS).map(function() { return "---"; }).join("|") + "|");
+  if (groups.length > 40) lines.push("", "…and " + (groups.length - 40) + " more.");
+  return lines.concat("");
+}
+
+/** What browsers older than the site supports ran into: listed, never a problem. */
+function oldRows(groups) {
+  if (!groups.length) return [];
+  var lines = ["## In browsers older than the site supports", "",
+    "The site's scripts are written for Safari 15.4 (2022) and the Chrome and Firefox of its day; an older browser can't read them, and is told so on the page. Theirs to update, nothing to fix here, unless a browser in this list is one the site should still run in.", "",
+    "| times | what it ran into | where | last seen | browsers | pages |", "|---:|---|---|---|---|---|"];
+  groups.slice(0, 15).forEach(function(g) {
+    var what = g.m.indexOf(TOO_OLD) === 0 ? g.m.slice(TOO_OLD.length).replace(/^:\s*/, "") : g.m;
+    lines.push("| " + g.count + " | " + esc(what).slice(0, 160) + " | " + esc(g.path + (g.l ? ":" + g.l + ":" + g.c : "")) + " | " + day(g.last) + " | " +
+      esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
+  });
+  return lines.concat("");
+}
+
+/** The vitals table, and which are a problem (pushed to `problems`). */
+function vitalRows(vit, problems) {
+  var names = Object.keys(VITALS);
+  var lines = ["| | visits | " + names.map(function(n) { return VITALS[n].label; }).join(" | ") + " |", "|---|---:|" + names.map(function() { return "---"; }).join("|") + "|"];
   ["phones", "computers", "all"].forEach(function(k) {
     var o = vit[k];
-    lines.push("| " + k + " | " + o.visits + " | " + Object.keys(VITALS).map(function(n) {
+    lines.push("| " + k + " | " + o.visits + " | " + names.map(function(n) {
       var r = rate(n, o[n]);
       if (r === "poor" && o.visits >= MIN_VISITS && k !== "all" && (n === "lcp" || n === "inp" || n === "cls")) problems.push(VITALS[n].label + " on " + k + ": " + fmt(n, o[n]));
       return fmt(n, o[n]) + (r ? " (" + r + ")" : "");
     }).join(" | ") + " |");
   });
+  return lines;
+}
+
+/**
+ * The report and whether the site needs a look.
+ * @param {{errors: Object, vitals: Object, days: number, live: function(Object): Promise<{where: string, live: boolean, arriving?: number}>}} d
+ *   live(group): where in the source, whether that script is still the live
+ *   one, and (replaced, yet still arriving) how many reports since
+ */
+async function report(d) {
+  var problems = [];
+  var groups = groupErrors(d.errors);
+  var ours = groups.filter(function(g) { return !g.old; });
+  var unseen = Object.values(d.vitals || {}).filter(function(r) { return r && counted(r) !== r; }).length;
+  var lines = ["# Site health: the last " + d.days + " days", "", "## Errors in the site's scripts", ""];
+  lines = lines.concat(ours.length ? await errorRows(ours, d, problems) : ["None reported.", ""], oldRows(groups.filter(function(g) { return g.old; })));
+  lines.push("## How fast visits felt (75th percentile)", "");
+  lines = lines.concat(vitalRows(vitalsBy(d.vitals), problems));
   lines.push("", "Good / poor: largest paint 2.5 s / 4 s, response to input 200 / 500 ms, layout shift 0.1 / 0.25 (Google's Core Web Vitals). " +
-    "A vital counts as a problem when it's poor over " + MIN_VISITS + " or more visits.");
+    "A vital counts as a problem when it's poor over " + MIN_VISITS + " or more visits. A paint is timed only on a page that was being looked at: a tab opened in the background paints when it's first shown, which says nothing of the site's speed.");
+  if (unseen) lines.push("", unseen + " visit" + (unseen === 1 ? "" : "s") + " from before the site left those out (December 17) had a first paint over " + FAR_OUT / 1000 + " s, and are left out of the paint timings here.");
+  lines = lines.concat(spreadRows(d.vitals, "lcp"), spreadRows(d.vitals, "fcp"));
   if (problems.length) lines.push("", "**Needs a look:** " + problems.map(esc).join("; "));
   return { markdown: lines.join("\n") + "\n", problems: problems };
 }
@@ -234,12 +365,13 @@ async function main() {
     live: async function(g) {
       var where = g.path + ":" + g.l + ":" + g.c;
       if (!site || !g.v || !/^(js|embed)\//.test(g.path)) return { where: where, live: !g.v };
-      var map = await liveMap(site, g.path, g.v, maps);
-      if (!map) {
-        // a different copy is live now: was this one replaced, or is the site's copy unreadable?
-        return { where: where, live: false };
+      var copy = await liveCopy(site, g.path, g.v, maps);
+      if (!copy.map) {
+        // a different copy is live now: done with, unless it keeps arriving
+        var n = arrivingSince(g, copy.modified, Date.now());
+        return { where: where, live: n > 0, arriving: n };
       }
-      var o = originalPosition(map, g.l, g.c);
+      var o = originalPosition(copy.map, g.l, g.c);
       return { where: o ? o.source.replace(/^(\.\.\/)+/, "") + ":" + o.line + (o.name ? " (" + o.name + ")" : "") : where, live: true };
     }
   });
@@ -258,4 +390,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main: main, foldKeys: foldKeys, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
+module.exports = { main: main, spread: spread, under: under, counted: counted, TOO_OLD: TOO_OLD, belowFloor: belowFloor, arrivingSince: arrivingSince, liveCopy: liveCopy, foldKeys: foldKeys, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
