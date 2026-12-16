@@ -1,6 +1,9 @@
 // The room's database over HTTPS, signed in as the bot (.env FIRETABLE_USER /
 // FIRETABLE_PASS, FIREBASE_KEY, FIREBASE_DB). Reads big lists a piece at a
 // time and writes in batches, so nothing times out.
+// A write asks for no answer (print=silent): the database otherwise sends
+// back everything it was just sent, and bills it as a download (a publish
+// writes over 100 MB).
 "use strict";
 
 function client(env) {
@@ -40,6 +43,7 @@ function client(env) {
       var url = new URL(dbUrl + "/" + String(path || "").replace(/^\/+/, "") + ".json");
       url.searchParams.set("auth", await auth());
       Object.keys(params || {}).forEach(function(k) { url.searchParams.set(k, params[k]); });
+      if (method !== "GET") url.searchParams.set("print", "silent");
       try {
         var res = await fetch(url, {
           method: method,
@@ -56,7 +60,7 @@ function client(env) {
           // a request the database won't take (bad data): asking again won't help
           throw Object.assign(new Error("database answered " + res.status + ": " + (await res.text()).slice(0, 200)), { refused: true });
         }
-        return await res.json();
+        return res.status === 204 ? null : await res.json();
       } catch (e) {
         if (e.denied || e.refused || attempt >= 5) throw e;
         await sleep(1000 * Math.pow(2, attempt));

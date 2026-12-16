@@ -92,3 +92,85 @@ test("a spreading fix reads the whole library once, builds the index, and the ne
   assert.equal(db.get("globalTracks/1keep").artist, "Poolsider");
   assert.equal(said.length, 2);
 });
+
+test("the index is saved a part at a time, its date last, never as one write over the database's size", async () => {
+  // 45,000 uploads by as many artists: more entries than one write takes
+  const tracks = {};
+  for (let i = 0; i < 45000; i++) tracks["1up" + i] = { artist: "Artist " + i, title: "Song" };
+  const db = fakeDb({});
+  const said = [];
+  const nameRefs = refs.createNameRefs({ db: () => db, now: () => 5000, log: (...a) => said.push(a.join(" ")) });
+  assert.equal(await nameRefs.fresh(), false);
+  assert.equal(nameRefs.why(), "there is none yet");
+  assert.equal(await nameRefs.rebuild({ tracks, songs: {}, works: {} }), true);
+  assert.equal(db.sent.length, 4, "three parts and the date");
+  assert.ok(db.sent.slice(0, 3).every((w) => w.paths.every((x) => x.startsWith("globalNameRefs/")) && w.bytes < 2 * 1024 * 1024), "each part well under the 16 MB a write may be");
+  assert.deepEqual(db.sent[3].paths, ["globalNameRefsMeta"], "the date goes last: a part-saved index never counts as built");
+  assert.equal(Object.keys(db.get("globalNameRefs")).length, 45000);
+  assert.ok(db.get("globalNameRefs/artist44999/t1up44999"));
+  assert.deepEqual(db.get("globalNameRefsMeta"), { v: refs.VERSION, at: 5000 });
+  assert.equal(nameRefs.inMemory(), false, "saved: nothing is kept in memory");
+  assert.equal(await nameRefs.fresh(), true);
+  assert.match(said.join("\n"), /name index built \(45000 artists\)/);
+});
+
+test("why the saved index can't be used, in words for the log", async () => {
+  const now = Date.UTC(2026, 11, 15), D = 86400000;
+  const why = async (data) => { const r = refs.createNameRefs({ db: () => fakeDb(data), now: () => now, log: () => {} }); await r.fresh(); return r.why(); };
+  assert.equal(await why({ globalNameRefsMeta: { v: refs.VERSION, at: now - D } }), "");
+  assert.equal(await why({ globalNameRefsMeta: { v: refs.VERSION + 1, at: now - D } }), "it's of another build");
+  assert.equal(await why({ globalNameRefsMeta: { v: refs.VERSION, at: now - 30 * D } }), "it's over 4 weeks old");
+  assert.equal(await why({ globalNameRefsMeta: { v: refs.VERSION, at: now - 4 * D }, globalSongsMeta: { published_at: now - 3 * D } }), "the play history was published since, and didn't file its names");
+});
+
+test("an index that can't be saved is kept in memory: the fixes that follow don't read the whole library again", async () => {
+  const lib = library();
+  const db = fakeDb({ globalTracks: lib.tracks, globalSongs: lib.songs, globalWorks: lib.works, songHistory: {} });
+  // the database refuses the index (the rules not published), and takes everything else
+  let refuse = true;
+  const guarded = (p) => {
+    const r = db.ref(p);
+    const update = r.update;
+    r.update = async (u) => {
+      if (refuse && Object.keys(u).some((k) => k.startsWith("globalNameRefs"))) throw new Error("PERMISSION_DENIED");
+      return update(u);
+    };
+    return r;
+  };
+  const said = [];
+  const nameRefs = refs.createNameRefs({ db: () => ({ ref: guarded }), log: (...a) => said.push(a.join(" ")) });
+  const st = createSpreadTags({
+    db: () => ({ ref: guarded }), nameRefs, gts: { learnSpelling: () => {}, reportNp: () => {}, lastTrack: () => null },
+    serverNow: Date.now, botid: () => "bot", song: () => null, currentListRef: () => null,
+    discoverDo: (name, fn) => fn({ retag: () => {} }), notify: () => {}, talk: () => {}, log: (...a) => said.push(a.join(" "))
+  });
+  const whole = () => db.reads.filter((x) => x === "globalTracks" || x === "globalSongs" || x === "globalWorks").length;
+  await db.ref("globalTracks/1fix").update({ artist: "Poolside" });
+  await st.run("a", { k: "1fix", a: "Poolside", t: "Harvest Moon", fa: "POOLSIDE", ft: "Harvest Moon", by: "bot" });
+  assert.equal(whole(), 3, "the whole library, once");
+  assert.equal(db.get("globalNameRefsMeta"), null, "the index wasn't saved");
+  assert.equal(nameRefs.inMemory(), true);
+  assert.equal(db.get("globalTracks/1copy").artist, "Poolside", "the fix spread all the same");
+  assert.match(said.join("\n"), /reading the whole library for this fix \(about 70 MB\), because of the name index: there is none yet/);
+  assert.match(said.join("\n"), /couldn't save the name index \(deploy firebase-rules\.json\), so it's kept in memory until the bot stops: PERMISSION_DENIED/);
+
+  // the fixes that follow: from memory, with what the first one renamed filed under its new spelling
+  for (const [to, from] of [["POOLSIDE", "Poolside"], ["Poolside", "POOLSIDE"], ["PoolSide", "Poolside"]]) {
+    await db.ref("globalTracks/1fix").update({ artist: to });
+    await st.run("k" + to, { k: "1fix", a: to, t: "Harvest Moon", fa: from, ft: "Harvest Moon", by: "bot" });
+    assert.equal(db.get("globalTracks/1guest").title, "Song (" + to + " Remix)", "reaches the remix: " + to);
+    assert.equal(db.get("globalSongs/t9").artist, to);
+  }
+  assert.equal(whole(), 3, "three more fixes, and no whole collection read again");
+  assert.equal(said.filter((l) => /reading the whole library/.test(l)).length, 1);
+  assert.match(said.join("\n"), /from the name index \(in memory\), \d+ records/);
+
+  // a publish since the copy was built renames songs it doesn't know: read again, and now it saves
+  refuse = false;
+  await db.ref("globalSongsMeta").update({ published_at: Date.now() + 1000 });
+  await db.ref("globalTracks/1fix").update({ artist: "Poolside" });
+  await st.run("z", { k: "1fix", a: "Poolside", t: "Harvest Moon", fa: "PoolSide", ft: "Harvest Moon", by: "bot" });
+  assert.equal(whole(), 6, "once more, for the publish");
+  assert.equal(db.get("globalNameRefsMeta").v, refs.VERSION);
+  assert.equal(nameRefs.inMemory(), false, "saved: the copy in memory is let go");
+});
