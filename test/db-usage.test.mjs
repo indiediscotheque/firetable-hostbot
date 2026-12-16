@@ -201,6 +201,9 @@ test("database usage: no limit from Google is pay as you go, measured against th
   assert.deepEqual(r.problems, ["heading for 12.25 GB this month at 600 MB a day: past the free 10.00 GB it's billed, about $2.25"]);
   r = usage.report(await usage.gather({ key: KEY, fetchFn: google(heavy), now: NOW }), { budget: 5 });
   assert.deepEqual(r.problems, [], "BUDGET_USD: five dollars a month accepted is 5 GB more");
+  const eased = { ...PAID, "network/sent_bytes_count": [days([...Array(19).fill(600 * MB), 200 * MB])] };
+  r = usage.report(await usage.gather({ key: KEY, fetchFn: google(eased), now: NOW }));
+  assert.deepEqual(r.problems, [], "heading over on the week's average, but yesterday was inside a day's share");
 });
 
 test("database usage: pay as you go past the free amount fails for the pace, not for what's spent", async () => {
@@ -215,6 +218,17 @@ test("database usage: pay as you go past the free amount fails for the pace, not
   assert.match(r.markdown, /\| Downloaded this month \| 10\.24 GB \| 10\.00 GB \| 102% \|/);
   assert.match(r.markdown, /Billed so far this month: about \$0\.24; at the last week's pace the month ends near \$19\.14\./);
   assert.match(r.markdown, /the free amount is used up: each GB from here is about \$1\.00\./);
+
+  // the week still averages far too much, but yesterday was quiet: what did it has stopped, so it passes
+  const stopped = { ...over, "network/sent_bytes_count": [days([...Array(19).fill(1.08 * GB), 150 * MB])] };
+  r = usage.report(await usage.gather({ key: KEY, fetchFn: google(stopped), now: NOW }));
+  assert.deepEqual(r.problems, [], "a heavy week that has ended doesn't fail the next week's runs");
+  assert.match(r.markdown, /averaged 969 MB a day/, "the report still says the week");
+  // one quiet day short of that: yesterday at 300 MB is over a day's share (274 MB)
+  const slower = { ...over, "network/sent_bytes_count": [days([...Array(19).fill(1.08 * GB), 300 * MB])] };
+  r = usage.report(await usage.gather({ key: KEY, fetchFn: google(slower), now: NOW }));
+  assert.equal(r.problems.length, 1);
+  assert.match(r.problems[0], /and still downloading 991 MB a day/);
 
   // the same month once the days are quiet again: 150 MB a day fits a month, so it passes
   const calm = { ...over, "network/sent_bytes_count": [days(Array(20).fill(150 * MB))] };

@@ -8,7 +8,8 @@
 # report (each day's downloads, and the heaviest hours with the kinds of
 # request made in them) is on the run's summary page. The run fails, so GitHub
 # emails, when it needs a look: the month is heading past 85% of the free
-# amount (on pay as you go, once it's past: while the last week's days would
+# amount (on pay as you go: only while yesterday was itself over a day's share,
+# and once the month is past the free amount, while the last week's days would
 # still overrun a month), a day downloaded several times what days usually do,
 # storage or connections are past 80% of theirs, or the database is switched off.
 # Every day, and by hand: Actions → Database usage → Run workflow ("Every

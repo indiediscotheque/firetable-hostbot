@@ -20,7 +20,8 @@
 // at which hours), storage or connections are near their limit, or the
 // database is switched off. On pay as you go, once the month is past the free
 // amount it's the pace that counts: the run fails while the last week's days
-// would overrun a month, not for what's already spent. BUDGET_USD (dollars a
+// would overrun a month and yesterday was itself over a day's share, not for
+// what's already spent or for a heavy day a week ago. BUDGET_USD (dollars a
 // month you accept paying) moves that line.
 // Run by .github/workflows/db-usage.yml; by hand:
 //   node tools/db-usage.js      (needs GCP_MONITOR_KEY, and FIREBASE_DB from
@@ -411,7 +412,7 @@ function opRows(d) {
  * where the database is switched off. On pay as you go nothing is switched
  * off: before the free amount is used up it's where the month is heading, and
  * after it (what's spent is spent) whether the last week's days would overrun
- * a month.
+ * a month; either way only while the newest day is itself too heavy.
  * @param {Object} d - gather()'s answer
  * @param {Object} p - pace()'s answer
  * @param {{warn: number, budget: number}} o - budget: dollars a month accepted on pay as you go
@@ -424,11 +425,15 @@ function downloadProblems(d, p, o) {
     return [];
   }
   var allow = FREE.sent + o.budget / PAID.sent * GB;
+  // is it still happening? The week's average takes a week to forget a heavy
+  // day, so the newest day must itself be over a day's share of the month
+  // (days all under it can't add up to more)
+  var still = p.yesterday >= o.warn * allow / p.month.days;
   if (d.sentMonth < allow) {
-    return p.heading >= o.warn * allow
+    return still && p.heading >= o.warn * allow
       ? ["heading for " + size(p.heading) + " this month at " + size(p.perDay) + " a day: past the free " + size(FREE.sent) + " it's billed, about " + money(bill(p.heading))] : [];
   }
-  return p.perDay * p.month.days >= o.warn * allow
+  return still && p.perDay * p.month.days >= o.warn * allow
     ? [size(d.sentMonth - FREE.sent) + " past the free " + size(FREE.sent) + " already (about " + money(bill(d.sentMonth)) + "), and still downloading " + size(p.perDay) + " a day: heading for " + size(p.heading) + ", about " + money(bill(p.heading))] : [];
 }
 
