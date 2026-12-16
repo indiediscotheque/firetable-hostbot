@@ -153,21 +153,33 @@ async function liveCopy(site, path, v, cache) {
 }
 
 // An error whose script was replaced is done with, unless it keeps arriving:
-// this many reports made well after the live copy went up, the newest within
-// the last days, means pages older than the script are still being served
-// (a deploy that put new scripts under pages it couldn't rebuild: every
-// library page's script failed for 30 hours in December 2026, and each report
-// named the old version). A tab left open since before the change reports
-// once, so a few are expected.
+// this many reports made well after the live copy went up means pages older
+// than the script were being served (a deploy that put new scripts under
+// pages it couldn't rebuild: every library page's script failed for 30 hours
+// in December 2026, and each report named the old version). A tab left open
+// since before the change reports once, so a few are expected.
+// It's a problem while it's still going on: until it has been quiet for ten
+// times as long as its reports were apart (6 hours at least, two days at most).
 var STILL_ARRIVING = 10;
 var AFTER_REPLACED = 2 * 60 * 60 * 1000;
-var RECENT = 48 * 60 * 60 * 1000;
+var QUIET_MIN = 6 * 60 * 60 * 1000;
+var QUIET_MAX = 48 * 60 * 60 * 1000;
 
-/** How many of an error's reports came well after its script's live copy was last changed (0: not still arriving). */
+/**
+ * An error's reports made well after its script's live copy was last changed.
+ * @param {{times: number[], last: number}} g
+ * @param {number|null} modified - the live copy's Last-Modified
+ * @param {number} now
+ * @returns {{n: number, going: boolean}} n: how many (0 under STILL_ARRIVING,
+ *   or when the server doesn't say when); going: they haven't stopped
+ */
 function arrivingSince(g, modified, now) {
-  if (!modified || !(g.last > now - RECENT)) return 0;
-  var n = (g.times || []).filter(function(t) { return t > modified + AFTER_REPLACED; }).length;
-  return n >= STILL_ARRIVING ? n : 0;
+  if (!modified) return { n: 0, going: false };
+  var after = (g.times || []).filter(function(t) { return t > modified + AFTER_REPLACED; }).sort(function(x, y) { return x - y; });
+  if (after.length < STILL_ARRIVING) return { n: 0, going: false };
+  var apart = (after[after.length - 1] - after[0]) / (after.length - 1);
+  var quiet = Math.min(QUIET_MAX, Math.max(QUIET_MIN, 10 * apart));
+  return { n: after.length, going: now - g.last <= quiet };
 }
 
 // ─── Summaries ──────────────────────────────────────────────────────────────
@@ -332,7 +344,7 @@ async function errorRows(groups, d, problems, unchecked) {
     var at = unloaded ? { where: g.path, live: g.count >= MIN_VISITS } : await d.live(g);
     if (at.unread) unchecked.push(g.count + "× " + g.m);
     if (at.live) problems.push(g.count + "× " + g.m + (unloaded ? ": " + g.path : at.arriving ? " (" + at.arriving + "× since its script was replaced: are pages older than the script being served?)" : ""));
-    lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.unread ? "**couldn't check**: the site didn't answer" : at.arriving ? "**replaced, yet " + at.arriving + "× since**: pages older than the script?" : at.live ? "**yes**" : "no, since replaced") + " | " +
+    lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.unread ? "**couldn't check**: the site didn't answer" : at.arriving ? "**replaced, yet " + at.arriving + "× since**: pages older than the script?" : at.live ? "**yes**" : "no, since replaced" + (at.arrived ? " (" + at.arrived + "× came after it was, from pages older than the script; stopped " + day(g.last) + ")" : "")) + " | " +
       day(g.last) + " | " + esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
   }
   if (groups.length > 40) lines.push("", "…and " + (groups.length - 40) + " more.");
@@ -370,10 +382,10 @@ function vitalRows(vit, problems) {
 
 /**
  * The report and whether the site needs a look.
- * @param {{errors: Object, vitals: Object, days: number, live: function(Object): Promise<{where: string, live: boolean, arriving?: number, unread?: boolean}>}} d
+ * @param {{errors: Object, vitals: Object, days: number, live: function(Object): Promise<{where: string, live: boolean, arriving?: number, arrived?: number, unread?: boolean}>}} d
  *   live(group): where in the source, whether that script is still the live
- *   one, (replaced, yet still arriving) how many reports since, and unread
- *   when the site gave no answer
+ *   one, (replaced, yet still arriving) how many reports since, arrived when
+ *   those have stopped, and unread when the site gave no answer
  */
 async function report(d) {
   var problems = [];
@@ -421,8 +433,8 @@ async function main() {
       if (copy.unread) return { where: where, live: false, unread: true };
       if (!copy.same) {
         // a different copy is live now: done with, unless it keeps arriving
-        var n = arrivingSince(g, copy.modified, Date.now());
-        return { where: where, live: n > 0, arriving: n };
+        var since = arrivingSince(g, copy.modified, Date.now());
+        return { where: where, live: since.going, arriving: since.going ? since.n : 0, arrived: since.n };
       }
       var o = copy.map ? originalPosition(copy.map, g.l, g.c) : null;
       return { where: o ? o.source.replace(/^(\.\.\/)+/, "") + ":" + o.line + (o.name ? " (" + o.name + ")" : "") : where, live: true };
