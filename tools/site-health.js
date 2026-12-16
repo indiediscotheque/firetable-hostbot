@@ -322,16 +322,6 @@ async function main() {
   var since = Date.now() - days * 24 * 60 * 60 * 1000;
   var read = function(path) { return db.get(path, { orderBy: '"at"', startAt: String(since) }).then(function(v) { return v || {}; }); };
   var data = await Promise.all([read("clientErrors"), read("clientVitals")]);
-  // TEMPORARY: what the biggest rows are made of
-  (function() {
-    var by = {};
-    Object.values(data[0]).forEach(function(r) { var k = String(r.m).slice(0, 60); (by[k] = by[k] || []).push(r); });
-    Object.keys(by).filter(function(k) { return by[k].length >= 10 || /render|start/.test(k); }).forEach(function(k) {
-      var rs = by[k], f = {}, days = {}, pages = {};
-      rs.forEach(function(r) { f[r.f] = (f[r.f] || 0) + 1; var d = new Date(r.at).toISOString().slice(0, 13); days[d] = (days[d] || 0) + 1; pages[r.p + " | " + r.b + " | u=" + r.u + " | sitev=" + r.v] = (pages[r.p + " | " + r.b + " | u=" + r.u + " | sitev=" + r.v] || 0) + 1; });
-      console.log("DEBUG " + k + "\n  files " + JSON.stringify(f) + "\n  hours " + JSON.stringify(days) + "\n  who " + JSON.stringify(pages) + "\n  stack " + JSON.stringify(rs[rs.length - 1].st) + "\n  l:c " + rs[0].l + ":" + rs[0].c);
-    });
-  })();
   var site = process.env.SITE_URL ? String(process.env.SITE_URL).replace(/\/*$/, "/") : null;
   var maps = {};
   var out = await report({
