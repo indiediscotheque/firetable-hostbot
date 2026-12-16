@@ -1465,6 +1465,69 @@ test("site health: an error that keeps arriving after its script was replaced is
   }
 });
 
+test("site health: a site that doesn't answer is asked again, and a script that couldn't be read is no verdict, never 'replaced'", async () => {
+  const realFetch = globalThis.fetch;
+  const code = "var a=1;\n//# sourceMappingURL=chat.js.map?v=1";
+  const v = (await import("node:crypto")).createHash("sha256").update(code).digest("hex").slice(0, 10);
+  let asked = [], refuse = 0;
+  globalThis.fetch = async (url) => {
+    asked.push(String(url));
+    if (refuse > 0) { refuse--; throw new TypeError("fetch failed"); }
+    return /\.map/.test(String(url)) ? Response.json({ mappings: "AAAA", sources: ["../js/chat.js"] }) : new Response(code);
+  };
+  try {
+    // the host's firewall refuses the first two tries: the third reads it
+    refuse = 2;
+    let cache = { state: { pause: 0 } };
+    let copy = await health.liveCopy("https://room.example/", "js/chat.js", v, cache);
+    assert.equal(copy.same, true);
+    assert.deepEqual(copy.map.sources, ["../js/chat.js"]);
+    assert.equal(asked.filter((u) => /chat\.js$/.test(u)).length, 3);
+    assert.equal(cache.state.down, undefined);
+
+    // no answer at all: unread (not "replaced"), and the next script gets one try, not four more
+    refuse = Infinity;
+    asked = [];
+    cache = { state: { pause: 0 } };
+    copy = await health.liveCopy("https://room.example/", "js/chat.js", v, cache);
+    assert.deepEqual(copy, { map: null, modified: null, unread: true });
+    assert.equal(asked.length, 4);
+    const next = await health.liveCopy("https://room.example/", "js/ui.js", "0123456789", cache);
+    assert.equal(next.unread, true);
+    assert.equal(asked.length, 5);
+
+    // the same version live, its map unreadable: still live
+    refuse = 0;
+    globalThis.fetch = async (url) => (/\.map/.test(String(url)) ? new Response("no", { status: 404 }) : new Response(code));
+    copy = await health.liveCopy("https://room.example/", "js/chat.js", v, { state: { pause: 0 } });
+    assert.equal(copy.same, true);
+    assert.equal(copy.map, null);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  const errors = {
+    a: { m: "boom", f: "js/chat.js?v=0123456789", l: 1, c: 50, b: "Chrome 158 / Windows", p: "/#live", at: Date.UTC(2026, 11, 16) },
+    b: { m: "other", f: "js/ui.js?v=aaaaaaaaaa", l: 1, c: 9, b: "Safari 27 / iOS", p: "/#live", at: Date.UTC(2026, 11, 15) }
+  };
+  const unread = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: false, unread: true }) });
+  assert.deepEqual(unread.problems, []);
+  assert.deepEqual(unread.unchecked, ["1× boom", "1× other"]);
+  assert.match(unread.markdown, /\| 1 \| boom \| js\/chat\.js \| \*\*couldn't check\*\*: the site didn't answer \| 12-16 \|/);
+  assert.match(unread.markdown, /\*\*Couldn't check 2 of these:\*\* the site didn't answer this machine/);
+  assert.equal(health.exitCode(unread), 75, "no verdict: the workflow runs it again on another machine");
+  // one that could be read and is live: the site needs a look, whatever else couldn't be checked
+  const mixed = await health.report({ errors, vitals: {}, days: 7, live: async (g) => (g.m === "boom" ? { where: g.path, live: true } : { where: g.path, live: false, unread: true }) });
+  assert.equal(health.exitCode(mixed), 1);
+  const fine = await health.report({ errors, vitals: {}, days: 7, live: async (g) => ({ where: g.path, live: false }) });
+  assert.deepEqual(fine.unchecked, []);
+  assert.equal(health.exitCode(fine), 0);
+  // old browsers' errors and scripts that didn't load need no look at the site
+  const none = await health.report({ errors: { a: { m: "A script didn't load", f: "js/chat.js?v=0123456789", at: 1 }, b: { m: health.TOO_OLD + ": x", f: "js/helpers.js?v=0123456789", b: "Chrome 57 / Android", at: 2 } }, vitals: {}, days: 7,
+    live: async () => { throw new Error("not asked"); } });
+  assert.equal(health.exitCode(none), 0);
+});
+
 test("site health: a paint is timed on pages that were looked at; older reports of unseen tabs are left out, and the spread says which", async () => {
   // December 10 to 16: Discover on computers, a quarter of them tabs opened in the background (first paint 16 s and more)
   const before = Date.UTC(2026, 11, 14), after = Date.UTC(2026, 11, 18);

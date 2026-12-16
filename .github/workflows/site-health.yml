@@ -6,6 +6,11 @@
 # rated poor over 20 or more visits (tools/site-health.js). What a browser
 # older than the site supports ran into is listed apart and never fails it,
 # and a paint is timed only on pages that were being looked at.
+# Whether an error's script is still live is checked against the site itself,
+# whose host's firewall refuses a GitHub machine now and then. A run that
+# couldn't check (the tool's exit 75) is no verdict: it starts itself again on
+# another machine and ends with a warning; the third machine in a row that
+# can't fails the run.
 # Every Monday, and by hand: Actions → Site health → Run workflow.
 # Needs the repository secrets the Play history workflow has (FIREBASE_KEY,
 # FIREBASE_DB, FIRETABLE_USER, FIRETABLE_PASS: it reads as the bot). The
@@ -23,6 +28,10 @@ on:
         description: "Days to look back (reports are kept 14)"
         type: number
         default: 7
+      attempt:
+        description: "Leave at 1 (a run that can't reach the site starts the next one itself)"
+        type: string
+        default: "1"
 
 concurrency:
   group: site-health
@@ -30,6 +39,8 @@ concurrency:
 
 permissions:
   contents: read
+  # write: a run that couldn't reach the site starts itself again on another machine
+  actions: write
 
 jobs:
   report:
@@ -42,6 +53,7 @@ jobs:
       FIRETABLE_PASS: ${{ secrets.FIRETABLE_PASS }}
       SITE_URL: ${{ vars.SITE_URL || 'https://www.indiediscotheque.com/' }}
       DAYS: ${{ inputs.days || 7 }}
+      ATTEMPT: ${{ inputs.attempt || '1' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -51,4 +63,23 @@ jobs:
         with:
           node-version: 22
       - name: Report
-        run: node tools/site-health.js --days "$DAYS"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          code=0
+          node tools/site-health.js --days "$DAYS" || code=$?
+          [ "$code" -eq 75 ] || exit "$code"
+          # 75: nothing needs a look as far as it could tell, but the site didn't answer this
+          # machine, so some errors couldn't be checked against the live scripts: no verdict
+          case "$ATTEMPT" in ''|*[!0-9]*) ATTEMPT=1 ;; esac
+          if [ "$ATTEMPT" -ge 3 ]; then
+            echo "::error::The site didn't answer three machines in a row, so the errors couldn't be checked against the live scripts. Run it again later (Actions → Site health → Run workflow)."
+            exit 1
+          fi
+          if gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/site-health.yml/dispatches" \
+            -f ref="$GITHUB_REF_NAME" -f "inputs[days]=$DAYS" -f "inputs[attempt]=$((ATTEMPT + 1))" >/dev/null; then
+            echo "::warning::The site didn't answer this machine; the report was started again on another ($((ATTEMPT + 1)) of 3)."
+          else
+            echo "::error::The site didn't answer this machine, and the report couldn't be started again on another."
+            exit 1
+          fi

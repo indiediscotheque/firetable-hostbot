@@ -525,6 +525,8 @@ What it leaves out of that verdict, and why:
 - **Tabs opened in the background** paint when someone first looks at them, minutes later. The site times a paint only on a page that's been in view since it opened (as Google's Web Vitals do); reports from before it did (December 17, 2026) have their paint timings left out when the first paint took over 10 s.
 - **A script that didn't load** is the visitor's connection, until it's 20 visits.
 
+Whether an error's script is still live is checked against the site itself, and its host's firewall refuses a GitHub machine now and then (one request in a few, or all of them for minutes). Each read is tried four times; a script that still couldn't be read is **"couldn't check", never "replaced"**, and a run with any of those and nothing else to report is no verdict: it starts itself again on another machine and ends with a warning, and the third machine in a row that can't fails the run. (Before, a run that reached nothing passed.)
+
 And one thing it adds: an error whose script has since been replaced is done with, **unless it keeps arriving** (10 or more reports made well after the live copy went up, the newest in the last two days). That means pages older than the script are still being served. In December 2026 three deploys couldn't rebuild the library's pages and uploaded new scripts under the old ones: every library page's script failed for 30 hours, 80 reports, each naming the old version its page asked for, and the report called them replaced. It reads as the bot, with the secrets the Play history workflow already has. Needs the latest `firebase-rules.json` published.
 
 ## staying inside Firebase's free plan
