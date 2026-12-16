@@ -104,6 +104,50 @@ function p75(values) {
   return s[Math.min(s.length - 1, Math.ceil(s.length * 0.75) - 1)];
 }
 
+/** The value a share of visits (0.5: half) came in under. */
+function under(values, share) {
+  if (!values.length) return null;
+  var s = values.slice().sort(function(a, b) { return a - b; });
+  return s[Math.min(s.length - 1, Math.ceil(s.length * share) - 1)];
+}
+
+var FAR_OUT = 10000; // a paint this late (ms) isn't a slow page: it's a tab nobody was looking at
+
+/**
+ * A paint timing visit by visit: phones and computers, on Live and on
+ * Discover. Slow for everyone, or a few visits far out?
+ * @param {Object} reports - clientVitals
+ * @param {string} name - "lcp" or "fcp"
+ * @returns {Array<{who: string, visits: number, n: number, half: number, most: number, nearlyAll: number, far: number, slowest: number}>}
+ */
+function spread(reports, name) {
+  var rows = {};
+  Object.values(reports || {}).forEach(function(r) {
+    if (!r) return;
+    var who = (r.mob ? "phones" : "computers") + ", " + (r.view === "discover" ? "Discover" : "Live");
+    var row = rows[who] || (rows[who] = { who: who, visits: 0, values: [] });
+    row.visits++;
+    if (typeof r[name] === "number") row.values.push(r[name]);
+  });
+  return Object.keys(rows).sort().map(function(who) {
+    var v = rows[who].values;
+    return { who: who, visits: rows[who].visits, n: v.length, half: under(v, 0.5), most: under(v, 0.75), nearlyAll: under(v, 0.9),
+      far: v.filter(function(x) { return x > FAR_OUT; }).length, slowest: v.length ? Math.max.apply(null, v) : null };
+  });
+}
+
+function secs(ms) { return ms == null ? "–" : ms >= 10000 ? Math.round(ms / 1000) + " s" : (ms / 1000).toFixed(1) + " s"; }
+
+function spreadRows(reports, name) {
+  var rows = spread(reports, name);
+  if (!rows.length) return [];
+  var lines = ["", "### " + VITALS[name].label + ", visit by visit", "", "| | visits | measured | half under | 3 in 4 under | 9 in 10 under | over " + FAR_OUT / 1000 + " s | slowest |", "|---|---:|---:|---:|---:|---:|---:|---:|"];
+  rows.forEach(function(r) {
+    lines.push("| " + r.who + " | " + r.visits + " | " + r.n + " | " + secs(r.half) + " | " + secs(r.most) + " | " + secs(r.nearlyAll) + " | " + r.far + " | " + secs(r.slowest) + " |");
+  });
+  return lines;
+}
+
 function rate(name, value) {
   var v = VITALS[name];
   if (value == null) return "";
@@ -214,6 +258,7 @@ async function report(d) {
   });
   lines.push("", "Good / poor: largest paint 2.5 s / 4 s, response to input 200 / 500 ms, layout shift 0.1 / 0.25 (Google's Core Web Vitals). " +
     "A vital counts as a problem when it's poor over " + MIN_VISITS + " or more visits.");
+  lines = lines.concat(spreadRows(d.vitals, "lcp"), spreadRows(d.vitals, "fcp"));
   if (problems.length) lines.push("", "**Needs a look:** " + problems.map(esc).join("; "));
   return { markdown: lines.join("\n") + "\n", problems: problems };
 }
@@ -258,4 +303,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { main: main, foldKeys: foldKeys, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
+module.exports = { main: main, spread: spread, under: under, foldKeys: foldKeys, originalPosition: originalPosition, splitFile: splitFile, groupErrors: groupErrors, vitalsBy: vitalsBy, p75: p75, report: report, vlq: vlq };
