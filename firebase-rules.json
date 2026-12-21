@@ -79,7 +79,7 @@
     "typing": {
       ".read": true,
       "$uid": {
-        ".write": "auth.uid == $uid && root.child('banned/' + auth.uid).val() != true && (!root.child('muted/' + auth.uid + '/until').exists() || root.child('muted/' + auth.uid + '/until').val() <= now)",
+        ".write": "(auth.uid == $uid && root.child('banned/' + auth.uid).val() != true && (!root.child('muted/' + auth.uid + '/until').exists() || root.child('muted/' + auth.uid + '/until').val() <= now)) || (root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $uid).exists() && !newData.exists())",
         ".validate": "newData.hasChildren(['name', 'at']) && newData.child('name').val() == root.child('users/' + $uid + '/username').val() && newData.child('at').val() == now",
         "name": {
           ".validate": "newData.isString()"
@@ -247,7 +247,7 @@
             ".validate": "$list.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.isString() && newData.val().matches(/^(ytm|video|sc)$/)"
           }
         },
-        ".write": "auth.uid == $uid && root.child('banned/' + auth.uid).val() != true",
+        ".write": "(auth.uid == $uid && root.child('banned/' + auth.uid).val() != true) || (root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $uid).exists() && !newData.exists())",
         "defaultList": {
           ".validate": "newData.isString() && newData.val().length <= 40"
         },
@@ -267,7 +267,7 @@
     "listens": {
       "$uid": {
         ".read": "auth != null && auth.uid == $uid",
-        ".write": "auth != null && auth.uid == $uid",
+        ".write": "(auth != null && auth.uid == $uid) || (root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $uid).exists() && !newData.exists())",
         "off": { ".validate": "newData.isBoolean()" },
         "$day": {
           ".validate": "$day.matches(/^20[0-9][0-9]-[01][0-9]-[0-3][0-9]$/)",
@@ -289,7 +289,7 @@
     "listenWeeks": {
       "$uid": {
         ".read": "auth != null && auth.uid == $uid",
-        ".write": "auth != null && auth.uid == $uid",
+        ".write": "(auth != null && auth.uid == $uid) || (root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $uid).exists() && !newData.exists())",
         "$week": {
           ".validate": "$week.matches(/^20[0-9][0-9]-W[0-5][0-9]$/) && newData.hasChildren(['n', 's'])",
           "n": { ".validate": "newData.isNumber() && newData.val() >= 0" },
@@ -315,6 +315,7 @@
       ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       "$djid": {
         ".read": "auth.uid == $djid",
+        ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $djid).exists() && !newData.exists()",
         "$track": {
           "$uid": {
             ".write": "auth.uid == $uid && auth.uid != $djid && !data.exists() && root.child('banned/' + auth.uid).val() != true && root.child('users/' + $djid).exists()",
@@ -328,8 +329,20 @@
       "$uname": {
         ".read": true,
         ".write": "auth.uid != null && root.child('banned/' + auth.uid).val() != true && (newData.val() == auth.uid || root.child('users/' + auth.uid + '/hostbot').val() == true)",
-        ".validate": "newData.isString() && $uname.matches(/^[0-9a-z_]{1,22}$/) && (!data.exists() || data.val() == newData.val() || !root.child('users/' + data.val() + '/username').isString() || root.child('users/' + data.val() + '/username').val().toLowerCase() != $uname)"
+        ".validate": "newData.isString() && $uname.matches(/^[0-9a-z_]{1,22}$/) && (!data.exists() || data.val() == newData.val() || newData.val() == '-gone' || (data.val() != '-gone' && (!root.child('users/' + data.val() + '/username').isString() || root.child('users/' + data.val() + '/username').val().toLowerCase() != $uname)))"
       }
+    },
+    "deleteRequests": {
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$uid": {
+        ".read": "auth.uid == $uid",
+        ".write": "(auth.uid == $uid && root.child('users/' + auth.uid + '/hostbot').val() != true && (newData.val() == now || !newData.exists())) || (root.child('users/' + auth.uid + '/hostbot').val() == true && !newData.exists())"
+      }
+    },
+    "goneNames": {
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$uname": { ".validate": "newData.isNumber() && $uname.matches(/^[0-9a-z_]{1,22}$/)" }
     },
     "thescreen": {
       ".read": true,
@@ -506,7 +519,7 @@
     "globalTracks": {
       ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
-      ".indexOn": ["song", "last_play_date"],
+      ".indexOn": ["song", "last_play_date", "first_play_dj", "last_play_dj"],
       "$trackid":{
         ".read": true,
         "artist":{
@@ -719,6 +732,7 @@
     "songHistory": {
       ".read": true,
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".indexOn": ["djid"],
       "$histitem": {
         ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true || root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true",
         "artist": { ".validate": "newData.isString() && newData.val().length <= 500" },
@@ -727,7 +741,8 @@
     },
     "newMusic": {
       ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".indexOn": ["djid"]
     },
     "colors": {
       ".read": true,
@@ -885,7 +900,7 @@
     "lastChat": {
       "$uid": {
         ".read": "auth.uid == $uid",
-        ".write": "auth.uid == $uid && newData.exists()",
+        ".write": "(auth.uid == $uid && newData.exists()) || (root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $uid).exists() && !newData.exists())",
         ".validate": "newData.val() == now"
       }
     },
@@ -951,7 +966,7 @@
     "sharedLists": {
       "$uid": {
         ".read": true,
-        ".write": "auth.uid == $uid && root.child('banned/' + auth.uid).val() != true",
+        ".write": "(auth.uid == $uid && root.child('banned/' + auth.uid).val() != true) || (root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $uid).exists() && !newData.exists())",
         "$listid": {
           ".validate": "$listid.matches(/^[A-Za-z0-9_-]{1,40}$/) && newData.val() == now"
         }
@@ -972,6 +987,10 @@
       ".indexOn": ["status", "username"],
       "$uid": {
         ".read": true,
+        ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true && root.child('deleteRequests/' + $uid).exists() && data.child('hostbot').val() != true && newData.hasChildren(['deleted', 'publicName']) && newData.child('publicName').val() == false && !newData.hasChildren(['username']) && !newData.child('mod').exists() && !newData.child('supermod').exists() && !newData.child('hostbot').exists()",
+        "deleted": {
+          ".validate": "newData.isNumber()"
+        },
         "status": {
           ".write": "auth.uid == $uid && (root.child('banned/' + auth.uid).val() != true || newData.val() == false)",
           ".validate": "newData.isBoolean()"

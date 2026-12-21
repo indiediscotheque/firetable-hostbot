@@ -819,6 +819,39 @@ await expect("DENIED", "visitor: a playlist no longer shared", guest.ref("playli
 await env.withSecurityRulesDisabled((ctx) => ctx.database().ref("banned/bob").set(true));
 await expect("DENIED", "someone suspended asks", bob().ref("importJobs/bob/-Nimp011").set(importJob()));
 
+// Deleting an account (lib/goodbye.js): the bot may clear what's only a
+// member's to write, but only while that member asks for it.
+console.log("-- deleting an account");
+const own = ["typing", "playlistPrefs", "listens", "listenWeeks", "sharedLists", "lastChat"];
+await env.withSecurityRulesDisabled((ctx) => ctx.database().ref().update(Object.assign({
+  "users/goer": { username: "Goer", mod: true }, "users/stayer": { username: "Stayer" }, "nameClaim/goer": "goer", "nameClaim/stayer": "stayer",
+  "grabs/goer/1_abc/stayer": 1, "grabs/stayer/1_abc/goer": 1
+}, ...own.flatMap((p) => [{ [p + "/goer"]: { x: 1 } }, { [p + "/stayer"]: { x: 1 } }]))));
+const marker = { publicName: false, deleted: Date.now() };
+const clears = (uid) => [["users", (d) => d.ref("users/" + uid).set(marker)], ["grabs", (d) => d.ref("grabs/" + uid).remove()]]
+  .concat(own.map((p) => [p, (d) => d.ref(p + "/" + uid).remove()]));
+for (const [what, go] of clears("goer")) await expect("DENIED", "bot clears " + what + " of someone who hasn't asked", go(db("bot")));
+await expect("DENIED", "ask for someone else", eve.ref("deleteRequests/goer").set(TS));
+await expect("DENIED", "the bot asks for someone", db("bot").ref("deleteRequests/goer").set(TS));
+await expect("DENIED", "ask for the bot's own account", db("bot").ref("deleteRequests/bot").set(TS));
+await expect("DENIED", "a visitor asks", env.unauthenticatedContext().database().ref("deleteRequests/goer").set(TS));
+await expect("DENIED", "a request that isn't the time", db("goer").ref("deleteRequests/goer").set(1));
+await expect("ALLOWED", "ask, and take it back", db("goer").ref("deleteRequests/goer").set(TS).then(() => db("goer").ref("deleteRequests/goer").remove()));
+await expect("ALLOWED", "ask", db("goer").ref("deleteRequests/goer").set(TS));
+await expect("DENIED", "read who asked", eve.ref("deleteRequests").once("value"));
+for (const [what, go] of clears("goer")) await expect("DENIED", "a supermod clears " + what, go(db("boss")));
+for (const [what, go] of clears("stayer")) await expect("DENIED", "bot clears " + what + " of someone else meanwhile", go(db("bot")));
+await expect("DENIED", "the bot makes them a supermod instead", db("bot").ref("users/goer").set({ ...marker, supermod: true }));
+await expect("DENIED", "the bot renames them instead", db("bot").ref("users/goer").set({ ...marker, username: "Goer" }));
+await expect("DENIED", "the bot writes their listening instead", db("bot").ref("listens/goer").set({ off: true }));
+for (const [what, go] of clears("goer").slice(1)) await expect("ALLOWED", "bot clears " + what + " of the one who asked", go(db("bot")));
+await expect("ALLOWED", "their profile goes and their name is held, in one write", db("bot").ref().update({
+  "users/goer": marker, "nameClaim/goer": "-gone", "goneNames/goer": Date.now() }));
+await expect("DENIED", "take the name of someone who left", eve.ref("nameClaim/goer").set("eve"));
+await expect("DENIED", "hold a name as gone", eve.ref("nameClaim/freename").set("-gone"));
+await expect("DENIED", "read the names of who left", db("boss").ref("goneNames").once("value"));
+await expect("ALLOWED", "the bot is done with a request", db("bot").ref("deleteRequests/goer").remove());
+
 await env.cleanup();
 console.log(failed ? "\n" + failed + " RULES TEST(S) FAILED" : "\nrules: all as expected");
 process.exit(failed ? 1 : 0);

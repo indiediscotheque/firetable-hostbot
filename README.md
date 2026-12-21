@@ -429,6 +429,8 @@ Every song is named the room's way: the tags the room has for its upload (`globa
 
 Members choose whether their name shows on these public pages: `users/<uid>/publicName = false` (a setting on the site) shows them as nobody in charts, new releases, theme nights and fires. The site also saves which Discover page each new member first came from (`users/<uid>/foundVia`, set once), so you can tell which pages bring people in.
 
+**Deleting an account** (`lib/goodbye.js`): the site writes `deleteRequests/<uid>` and deletes the sign-in itself. Two minutes later the bot removes what's theirs: profile, playlists, listens, grabs, notices, chat, wishlist and trades. Their cards become lost cards, and songs they played stay, by "A former DJ". It looks once more after an hour, then drops the request. `users/<uid>` keeps only `{publicName: false, deleted: <when>}` so nothing public names them, their name can't be taken again (`nameClaim` "-gone") and `goneNames/<name>` keeps it out of the next publish. The play log keeps its rows, so counts stay right, and a ban stays. **Publish `firebase-rules.json` for this to work.**
+
 Needs the latest `firebase-rules.json` published (`discover`, `discoverCache`, the user settings, including `users/<uid>/featured`, the up to 6 cards a member picks for their DJ page, and indexes on `globalSongs/plays` and `globalTracks/song`); until then the log says once what it couldn't save and the bot carries on. The all-time chart needs the [play history](#play-history) published. `DISCOVER=false` turns it all off.
 
 ### Discover's playable links
@@ -595,6 +597,7 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/flagged.js` | a list's flagged tracks for the swap search, through the `flagged/date` index (refusing without it) |
 | `lib/playlist-memo.js` | YouTube Music playlists read at most once in 3 hours, for the swap search, the YOUTUBE MUSIC sync and Discover |
 | `lib/disk-copy.js` | copies on disk (`CACHE_DIR`) of what a restart would otherwise download again |
+| `lib/goodbye.js` | deleting an account: what the bot removes when a member deletes theirs |
 | `lib/name-claims.js` | every username's lowercase name claim, from one listener on `nameClaim` |
 | `lib/ytm-songs.js`, `lib/ytm-summary.js` | the YOUTUBE MUSIC playlist's songs (the same song, duplicates, DJ-mixed tracks, the shuffle) and what a sync did, in words |
 | `lib/fires.js` | 🔥/🌧 on the playing song, and `songFires` for the live stage |

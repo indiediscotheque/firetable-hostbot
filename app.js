@@ -209,6 +209,12 @@ var uidLookup = function(name) { return text.uidByName(users, name); };
 // Every username's lowercase claim (lib/name-claims.js), once the bot is ready and every 6 hours
 var nameClaims = require("./lib/name-claims").createNameClaims({ db: function() { return firebase.database(); }, users: function() { return users; }, log: console.log });
 
+// Members who delete their account: their data cleared, their name kept off the public pages (lib/goodbye.js)
+var goodbye = require("./lib/goodbye").createGoodbye({
+  db: function() { return firebase.database(); }, now: serverNow, users: function() { return users; }, claimed: nameClaims.heldBy,
+  leave: function(uid) { return removeMe(uid); }, shallowKeys: function(path) { return shallowKeys(path); }
+});
+
 // What the bot says: talk (to the room in chat) and notify (to one person:
 // a toast on the site and a push, without pinging them in chat): lib/say.js
 var say = require("./lib/say").createSay({
@@ -226,8 +232,7 @@ var notify = say.notify;
 // Old notices, visitors' reports and chat messages (lib/prune.js)
 var prune = require("./lib/prune").createPrune({
   db: function() { return firebase.database(); },
-  serverNow: serverNow,
-  shallowKeys: function(path) { return shallowKeys(path); },
+  serverNow: serverNow, shallowKeys: function(path) { return shallowKeys(path); },
   feedEntries: function() { return feedEntries; },
   standingBy: function() { return botLock.held === false && !!botLock.waitingSaid; }
 });
@@ -1380,8 +1385,7 @@ var push = require("./lib/push").createPush({
   users: function() { return users; },
   botid: function() { return botid; },
   serverNow: serverNow,
-  uidLookup: function(name) { return uidLookup(name); },
-  shallowKeys: function(path) { return shallowKeys(path); }
+  uidLookup: function(name) { return uidLookup(name); }, shallowKeys: function(path) { return shallowKeys(path); }
 });
 setInterval(push.prune, 6 * 60 * 60 * 1000);
 
@@ -1389,9 +1393,7 @@ setInterval(push.prune, 6 * 60 * 60 * 1000);
 var mentions = require("./lib/mentions").createMentions({
   db: function() { return firebase.database(); },
   users: function() { return users; },
-  botid: function() { return botid; },
-  push: function() { return push; },
-  shallowKeys: function(path) { return shallowKeys(path); }
+  botid: function() { return botid; }, push: function() { return push; }, shallowKeys: function(path) { return shallowKeys(path); }
 });
 setInterval(mentions.prune, 6 * 60 * 60 * 1000);
 
@@ -1556,7 +1558,7 @@ var markChatReady = function() {
   tagSystem.start();
   grabSummaries.start();
   songImports.start();
-  nameClaims.start();
+  nameClaims.start().then(goodbye.start); // it needs the names each member holds
   mentions.prune();
   push.init();
   bus.start();
@@ -1611,7 +1613,7 @@ var release = require("./lib/release").createRelease({
 // The year-end countdown (lib/countdown.js): the room's favourite songs, number one at midnight on New Year's Eve
 var countdown = require("./lib/countdown").createCountdown(room, {
   db: function() { return firebase.database(); }, media: media, checks: checks, now: serverNow, env: process.env,
-  publicName: function(name) { var uid = uidLookup(name); return uid && users[uid] && users[uid].publicName === false ? null : name; }
+  publicName: function(name) { var uid = uidLookup(name); return goodbye.isGone(name) || (uid && users[uid] && users[uid].publicName === false) ? null : name; }
 });
 
 // ─── The global tag system and spreading tag fixes (lib/gts.js) ─────────────
