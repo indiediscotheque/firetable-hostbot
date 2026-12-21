@@ -35,9 +35,11 @@ git clone -q "$T/origin.git" "$T/dev"
 (cd "$T/app" && npm ci --omit=dev --no-audit --no-fund >/dev/null 2>&1) || { echo "npm ci failed"; exit 1; }
 
 push() { (cd "$T/dev" && git add -A && $G commit -qm "$1" && git push -q origin master); }
+# the clock the script sees: an ordinary day, so these pass on New Year's Eve too
+CLOCK="$(date -d '2026-12-15T12:00:00Z' +%s)"
 run() {
-  PATH="$T/bin:$PATH" FAKE_PM2_STATE="$T/pm2state" FAKE_APP_DIR="$T/app" AUTO_UPDATE_HEALTH_WAIT=1 \
-    bash "$T/app/scripts/auto-update.sh"
+  PATH="$T/bin:$PATH" FAKE_PM2_STATE="$T/pm2state" FAKE_APP_DIR="$T/app" AUTO_UPDATE_HEALTH_WAIT=1 AUTO_UPDATE_TIME="$CLOCK" \
+    bash "$T/app/scripts/auto-update.sh" "$@"
   echo $? > "$T/exit"
 }
 on() { git -C "$T/app" log -1 --format=%s; }
@@ -78,6 +80,26 @@ echo "more notes" >> "$T/dev/README.md"; echo "// a test" >> "$T/dev/test/unit.t
 check "updated without a restart" '[ "$(on)" = "docs and tests only" ] && [ "$(cat "$T/pm2state")" = "$before" ] && logged "without restarting hostbot"'
 echo "// a fix" >> "$T/dev/lib/text.js"; push "a lib change"; run
 check "a change it loads restarts it" '[ "$(on)" = "a lib change" ] && [ "$(cat "$T/pm2state")" != "$before" ]'
+
+echo "== the year-end countdown"
+at() { CLOCK="$(date -d "$1" +%s)"; }
+before="$(cat "$T/pm2state")"
+echo "// on the night" >> "$T/dev/lib/text.js"; push "a lib change on the night"
+at '2026-12-30T05:30:00Z'; run # 0:30 on December 30 in Detroit
+at '2027-01-01T06:30:00Z'; run # 1:30 on January 1: number one may still be playing
+check "an update that would restart the bot waits" '[ "$(on)" = "a lib change" ] && [ "$(cat "$T/pm2state")" = "$before" ] && [ "$(grep -c "countdown is on" "$T/app/auto-update.log")" = 1 ]'
+run --now
+check "--now puts it in anyway" '[ "$(on)" = "a lib change on the night" ] && [ "$(cat "$T/pm2state")" != "$before" ]'
+echo "// after it" >> "$T/dev/lib/text.js"; push "a lib change after it"
+at '2027-01-01T07:00:00Z'; run # 2:00
+check "and by itself once it's over" '[ "$(on)" = "a lib change after it" ]'
+echo "// elsewhere" >> "$T/dev/lib/text.js"; push "a zone of its own"
+printf 'TZ="America/Detroit"\nCOUNTDOWN_TZ="Europe/Berlin" # its midnight\n' > "$T/app/.env"
+at '2026-12-29T23:30:00Z'; run # 0:30 on December 30 in Berlin, still the 29th in Detroit
+check "in the countdown's own time zone" '[ "$(on)" = "a lib change after it" ]'
+printf 'COUNTDOWN=false\n' > "$T/app/.env"
+at '2026-12-31T20:00:00Z'; run
+check "no countdown, no wait" '[ "$(on)" = "a zone of its own" ]'
 
 [ "$failures" = 0 ] && echo "auto-update: all passed" || echo "$failures AUTO-UPDATE TEST(S) FAILED"
 exit "$failures"

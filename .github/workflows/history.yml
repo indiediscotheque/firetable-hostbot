@@ -1,6 +1,6 @@
 # Play history (tools/history): rebuilds the room's history from ADAM, Last.fm
 # and the room's database, and publishes it for the bot.
-#   - every Monday: a refresh. It publishes only if the repository variable
+#   - every Monday, and on December 29: a refresh. It publishes only if the repository variable
 #     HISTORY_AUTO_PUBLISH is "true"; otherwise it's a preview to look at.
 #   - by hand: Actions → Play history → Run workflow (preview or publish, and
 #     a one-time ADAM import from a link)
@@ -18,6 +18,9 @@ name: Play history
 on:
   schedule:
     - cron: "17 9 * * 1"
+    # once more before the countdown's list is fixed (36 hours before it starts, early on
+    # December 30): a Monday run that failed, or came late, isn't the last word on the ranking
+    - cron: "17 9 29 12 *"
   workflow_dispatch:
     inputs:
       publish:

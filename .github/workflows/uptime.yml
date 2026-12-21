@@ -1,4 +1,7 @@
-# Is the room's bot up? Every 20 minutes, reads botSeen (the time the running
+# Is the room's bot up? A backstop: GitHub is asked to run this every 20 minutes
+# but does it hours late (December 2026: every 8 hours or so, once 23). The check that
+# notices within minutes is Broadcast Pal's api/watch.php, a cron job on the
+# web server (README, "if the bot goes down"). Reads botSeen (the time the running
 # bot last wrote, every minute: app.js "Heartbeat") from the room's database
 # and fails when it's more than 10 minutes old or missing. GitHub emails a
 # failed run (Settings → Notifications → Actions: "Failed workflows only"),
