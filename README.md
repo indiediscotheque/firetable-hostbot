@@ -95,6 +95,7 @@ A healthy start logs the bot's user id, the DJ/waitlist state, then `Listening n
 `bash scripts/auto-update.sh --install` (once) makes the server check GitHub every 5 minutes. When `master` has new commits it pulls them, runs `npm ci` if `package.json` or `package-lock.json` changed (the exact versions the code was tested with), checks `app.js` and every dependency load, restarts the bot, and watches it for a minute. If a check or the install fails, or the restarted bot keeps crashing, it puts the old code back (restarting the bot on it if needed) and skips that version until a newer commit lands. Nothing runs when nothing changed.
 - what it did: `cat ~/firetable-hostbot/auto-update.log`
 - update right now: `bash ~/firetable-hostbot/scripts/auto-update.sh`
+- **the year-end countdown:** an update that would restart the bot waits from December 30 until 2 in the morning on January 1 (the countdown's time zone), then goes in by itself. A fix that can't wait: `bash ~/firetable-hostbot/scripts/auto-update.sh --now`
 - turn it off: `bash ~/firetable-hostbot/scripts/auto-update.sh --uninstall`
 - it pauses (and says so in the log) while you're on another branch or a rolled-back version, or if files in the folder were edited by hand. `.env` edits are fine.
 - whatever lands on `master` runs on the server within 5 minutes, so protect the branch on GitHub: Settings → Branches → add a rule for `master` that requires a pull request.
@@ -104,7 +105,7 @@ Two things it can't do for you: if `firebase-rules.json` changed, deploy the rul
 Without auto-update: `cd ~/firetable-hostbot && git pull && npm ci && pm2 restart hostbot`
 
 ## if the bot goes down
-**Finding out:** the running bot writes the server's time to `botSeen` every minute (public, a number only). The **Bot uptime** workflow (`.github/workflows/uptime.yml`) reads it every 20 minutes and fails when it's more than 10 minutes old, so GitHub emails you about a crashed, hung or disconnected bot (it uses the `FIREBASE_DB` repository secret the Play history workflow already has; publish `firebase-rules.json` first). Check by hand: Actions → Bot uptime → Run workflow.
+**Finding out:** the running bot writes the server's time to `botSeen` every minute (public, a number only). Broadcast Pal's `api/watch.php`, a cron job on the web server, reads it every 5 minutes and emails you when it's more than 10 minutes old: a crashed, hung or disconnected bot. It watches the radio stream and Broadcast Pal too (set it up once: [id-broadcast-pal](https://github.com/indiediscotheque/id-broadcast-pal) README, "Knowing when something's down"). The **Bot uptime** workflow (`.github/workflows/uptime.yml`) is the backstop: GitHub is asked to run it every 20 minutes, but it comes hours late (every 8 or so in December 2026). It fails, and GitHub emails, on the same 10 minutes (it uses the `FIREBASE_DB` repository secret the Play history workflow already has; publish `firebase-rules.json` first). Check by hand: Actions → Bot uptime → Run workflow.
 
 Work down the list; stop when it's back.
 

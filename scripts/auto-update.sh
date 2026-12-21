@@ -15,9 +15,14 @@
 # last 70 days, the members, the grabs...), which the database bills, and
 # the room's master branch takes many such merges a day.
 #
+# The year-end countdown (lib/countdown.js) plays once a year, so an update
+# that would restart the bot waits from December 30 until 2 in the morning on
+# January 1, in the countdown's time zone. A fix that can't wait: --now.
+#
 # Set up once on the server:   bash scripts/auto-update.sh --install
 # Turn off:                     bash scripts/auto-update.sh --uninstall
 # Update right now:             bash scripts/auto-update.sh
+# ...even during the countdown: bash scripts/auto-update.sh --now
 # What it did:                  cat auto-update.log
 #
 # Pausing: check out anything other than the branch (for example
@@ -90,6 +95,11 @@ main() {
     exit 1
   fi
 
+  if [ "${1:-}" != "--now" ] && countdown_on && runtime_changed "$old" "$new"; then
+    log_once "waiting: ${new:0:7} would restart $PM2_NAME, and the year-end countdown is on; it goes in on January 1 (sooner: bash scripts/auto-update.sh --now)"
+    exit 0
+  fi
+
   deps_changed=0
   restarted=0
 
@@ -152,6 +162,28 @@ main() {
 # loads tools/history/placeholders).
 runtime_changed() {
   git diff --name-only "$1" "$2" | grep -vqE '^(test/|\.github/|scripts/|[^/]*\.md$|firebase-rules\.json$|firebase\.json$|eslint\.config\.mjs$|jsconfig\.json$|\.gitignore$)'
+}
+
+# Is it the year-end countdown, or the day before it? December 30 to January 1
+# at 2:00 (number one starts at midnight and plays to its end), in the zone the
+# bot counts it in (lib/countdown-plan.js zoneOf). Not with COUNTDOWN off.
+# AUTO_UPDATE_TIME (seconds since 1970) stands in for the clock in the tests.
+countdown_on() {
+  local zone when
+  case "$(setting COUNTDOWN | tr '[:upper:]' '[:lower:]')" in false|0|off|no) return 1 ;; esac
+  for zone in "$(setting COUNTDOWN_TZ)" "$(setting TZ)" America/Detroit; do
+    # a name the system doesn't know would quietly mean UTC
+    [ -n "$zone" ] && [ -f "/usr/share/zoneinfo/$zone" ] && break
+  done
+  when="$(TZ="$zone" date -d "@${AUTO_UPDATE_TIME:-$(date +%s)}" +%m%d%H)"
+  case "$when" in 1230*|1231*|010100|010101) return 0 ;; esac
+  return 1
+}
+
+# One of the bot's settings from .env, without its quotes; "" when it isn't set.
+setting() {
+  sed -nE "s/^[[:space:]]*(export[[:space:]]+)?$1[[:space:]]*=[[:space:]]*//p" .env 2>/dev/null | tail -1 |
+    sed -E "s/^\"([^\"]*)\".*/\1/; s/^'([^']*)'.*/\1/; s/[[:space:]]*(#.*)?\$//"
 }
 
 log() { echo "$(date '+%Y-%m-%d %H:%M:%S') $*" >> "$LOG"; }
