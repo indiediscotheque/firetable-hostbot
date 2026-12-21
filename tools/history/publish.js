@@ -20,6 +20,7 @@ var fb = require("./firebase");
 var tags = require("../../lib/tags");
 var store = require("./store");
 var modFixes = require("./mod-fixes");
+var goneNames = require("./gone-names");
 
 async function publish(db, env, opts, log) {
   var minConf = opts.minConfidence == null ? 0.9 : Number(opts.minConfidence);
@@ -43,6 +44,9 @@ async function publish(db, env, opts, log) {
     existingSongKeys = ex.globalSongKeys || {};
     existingWorkKeys = ex.globalWorkKeys || {};
   }
+
+  var gone = await goneNames.read(c); // members who deleted their account: no name on their plays
+  var who = function(name) { return goneNames.has(gone, name) ? null : name; };
 
   var updates = {};
   var counts = { tracks: 0, songs: 0, keys: 0, links: 0, retags: 0, accents: 0, skippedUnsure: 0 };
@@ -124,9 +128,9 @@ async function publish(db, env, opts, log) {
     set(updates, base + "work", work);
     set(updates, base + "plays", t.plays || 0);
     set(updates, base + "first_play_date", t.first_play_at);
-    set(updates, base + "first_play_dj", t.first_play_dj);
+    set(updates, base + "first_play_dj", who(t.first_play_dj));
     set(updates, base + "last_play_date", t.last_play_at);
-    set(updates, base + "last_play_dj", t.last_play_dj);
+    set(updates, base + "last_play_dj", who(t.last_play_dj));
     set(updates, base + "uploads", t.uploads || 0);
     var gs = genresOf.get(t.id) || [];
     set(updates, base + "genres", gs.length ? gs : null);
@@ -155,7 +159,7 @@ async function publish(db, env, opts, log) {
     set(updates, base + "plays", s.plays || 0);
     set(updates, base + "versions", s.versions || 1);
     set(updates, base + "first_play_date", s.first_play_at);
-    set(updates, base + "first_play_dj", s.first_play_dj);
+    set(updates, base + "first_play_dj", who(s.first_play_dj));
     var sgm = songGenres.get(s.id);
     set(updates, base + "genres", sgm ? Array.from(sgm.entries()).sort(function(a, b) { return b[1] - a[1]; }).slice(0, 3).map(function(e) { return e[0]; }) : null);
     workKeysOf.get(s.id).forEach(function(k) { updates["globalWorkKeys/" + tags.hash(k)] = wid; });

@@ -27,7 +27,8 @@
 //   discover/lib/hashes            each page's fingerprint (lib-hashes.js), for the site's deploy
 //
 // People who turned off "Show my name on public pages" (users/<uid>/
-// publicName = false) have no DJ page and show as nobody on songs.
+// publicName = false), or deleted their account (goneNames), have no DJ page
+// and show as nobody on songs (dj-accounts.js).
 "use strict";
 var fs = require("fs");
 var path = require("path");
@@ -38,6 +39,8 @@ var songindex = require("./songindex");
 var foundVia = require("./found-via"); // how new members found the room (found_via.csv)
 // the genre files' readers: genre-axis.csv, genre-about.csv, genre-stories.md
 var genretext = require("./genretext");
+var goneNames = require("./gone-names"); // members who deleted their account
+var djAccounts = require("./dj-accounts").djAccounts;
 var readAxis = genretext.readAxis, readAbout = genretext.readAbout, readStories = genretext.readStories;
 
 var DAY = 86400000;
@@ -94,6 +97,7 @@ function usualTime(times) {
  * @param {object} db - the history's SQLite database
  * @param {object} opts
  * @param {Object<string, {username, publicName}>} [opts.users] - the room's users (users/)
+ * @param {Set<string>} [opts.gone] - names of members who deleted their account (gone-names.js)
  * @param {Object<string, {bpm}|number>} [opts.bpm] - tempos by "type_cid" (bpm/)
  * @param {Object<string, {owner}>} [opts.cards] - trading cards (cards/)
  * @param {Object<string, Array<{cid, artist, title}>>} [opts.years] - year playlists by year
@@ -110,22 +114,10 @@ function buildLibrary(db, opts) {
   var counts = {};
 
   // ---------------------------------------------------------------- people
-  var uidByName = new Map();
-  var hiddenUid = new Set();
-  Object.keys(users).forEach(function(uid) {
-    var u = users[uid] || { username: null, publicName: null };
-    if (typeof u.username === "string" && u.username) uidByName.set(u.username.toLowerCase(), uid);
-    if (u.publicName === false) hiddenUid.add(uid);
-  });
-  // DJ names as the history shows them, and every alias, point at an account
   var djRows = db.prepare("SELECT name, aliases, plays, first_plays, tracks, first_seen, last_seen FROM djs").all();
-  var uidOfDj = new Map();
-  djRows.forEach(function(d) {
-    var uid = uidByName.get(String(d.name).toLowerCase());
-    if (!uid) String(d.aliases || "").split(" | ").some(function(a) { uid = uidByName.get(String(a).toLowerCase()); return !!uid; });
-    if (uid) uidOfDj.set(d.name, uid);
-  });
-  var hiddenDj = function(name) { var uid = name && uidOfDj.get(name); return !!(uid && hiddenUid.has(uid)); };
+  var accounts = djAccounts(djRows, users, opts.gone);
+  var uidOfDj = accounts.uidOf;
+  var hiddenDj = accounts.hidden;
   // the room's own bots (house-djs.csv): their plays count for songs, but they
   // get no DJ page and aren't in "who plays it" or similar DJs
   var houseDj = new Set(store.getState(db, "house_djs") || []);
@@ -643,7 +635,7 @@ async function publishLibrary(db, env, opts, log) {
       }
     }
   }
-  var built = buildLibrary(db, { users: users, bpm: bpm, cards: cards, years: years, dir: opts.dir, now: opts.now });
+  var built = buildLibrary(db, { users: users, gone: await goneNames.read(c), bpm: bpm, cards: cards, years: years, dir: opts.dir, now: opts.now });
   var updates = built.updates;
   var found = foundVia.foundViaReport(users, updates["discover/lib/genres"]);
   foundVia.writeFoundVia(opts.dir, found);
