@@ -330,6 +330,7 @@ test("countdown rehearsal: a short countdown from below the list, on its own tim
   assert.ok(n.said.some((s) => /^:trophy: Number one \(rehearsal\)/.test(s.text)));
   assert.equal(n.cd.plans.rehearsal.status, "done");
   assert.equal(n.cd.holds(), false);
+  assert.equal(n.db.get("countdown/info").key, "2026", "once it's over, the site and the social posts are given the real countdown again");
 });
 
 test("countdown: never announced short; before the first ranking the room's most played songs stand in, a full list of them", async () => {
