@@ -7,6 +7,7 @@
 //   - how fast visits felt: the 75th percentile of each Web Vital, on phones
 //     and on computers, rated as Google rates them, and each paint timing
 //     visit by visit (slow for everyone, or a few visits far out?)
+//   - what was behind the slow answers and the layout shifts (tools/site-slow.js)
 //   - what browsers older than the site supports ran into, apart: theirs to
 //     update, not the site's to fix
 // Prints Markdown (and writes it to the GitHub job summary). Exits 1 when the
@@ -23,6 +24,7 @@
 "use strict";
 var crypto = require("crypto");
 var fs = require("fs");
+var slowRows = require("./site-slow").slowRows;
 
 var VITALS = {
   lcp: { label: "Largest paint", unit: "ms", good: 2500, poor: 4000 },
@@ -128,12 +130,12 @@ async function ask(url, state) {
  * @param {string} path
  * @param {string} v
  * @param {Object} cache - also holds the reads' shared state (cache.state)
- * @returns {Promise<{map: Object|null, modified: number|null, same?: boolean, unread?: boolean}>}
+ * @returns {Promise<{map: Object|null, modified: number|null, same?: boolean, unread?: boolean, code?: string}>}
  */
 async function liveCopy(site, path, v, cache) {
   var key = path + "?" + v;
   if (key in cache) return cache[key];
-  /** @type {{map: Object|null, modified: number|null, same?: boolean, unread?: boolean}} */
+  /** @type {{map: Object|null, modified: number|null, same?: boolean, unread?: boolean, code?: string}} */
   var out = cache[key] = { map: null, modified: null };
   var state = cache.state = cache.state || {};
   var res = await ask(new URL(path, site), state);
@@ -146,6 +148,7 @@ async function liveCopy(site, path, v, cache) {
   if (crypto.createHash("sha256").update(code).digest("hex").slice(0, 10) !== v) return out;
   out.same = true; // still live, whether or not its map can be read (then without the line in the source)
   var ref = /\/\/# sourceMappingURL=(\S+)\s*$/.exec(code);
+  out.code = code;
   if (!ref) return out;
   var mres = await ask(new URL(ref[1], new URL(path, site)), state);
   if (mres && mres.ok) out.map = await mres.json().catch(function() { return null; });
@@ -382,7 +385,7 @@ function vitalRows(vit, problems) {
 
 /**
  * The report and whether the site needs a look.
- * @param {{errors: Object, vitals: Object, days: number, live: function(Object): Promise<{where: string, live: boolean, arriving?: number, arrived?: number, unread?: boolean}>}} d
+ * @param {{errors: Object, vitals: Object, slow?: Object|null, place?: function(string, number): Promise<string>, days: number, live: function(Object): Promise<{where: string, live: boolean, arriving?: number, arrived?: number, unread?: boolean}>}} d
  *   live(group): where in the source, whether that script is still the live
  *   one, (replaced, yet still arriving) how many reports since, arrived when
  *   those have stopped, and unread when the site gave no answer
@@ -402,6 +405,7 @@ async function report(d) {
     "A vital counts as a problem when it's poor over " + MIN_VISITS + " or more visits. A paint is timed only on a page that was being looked at: a tab opened in the background paints when it's first shown, which says nothing of the site's speed.");
   if (unseen) lines.push("", unseen + " visit" + (unseen === 1 ? "" : "s") + " from before the site left those out (December 17) had a first paint over " + FAR_OUT / 1000 + " s, and are left out of the paint timings here.");
   lines = lines.concat(spreadRows(d.vitals, "lcp"), spreadRows(d.vitals, "fcp"));
+  if (d.slow !== undefined) lines = lines.concat(await slowRows(d.slow, d.place));
   if (problems.length) lines.push("", "**Needs a look:** " + problems.map(esc).join("; "));
   return { markdown: lines.join("\n") + "\n", problems: problems, unchecked: unchecked };
 }
@@ -413,6 +417,20 @@ async function report(d) {
 var UNCHECKED = 75;
 function exitCode(out) { return out.problems.length ? 1 : out.unchecked && out.unchecked.length ? UNCHECKED : 0; }
 
+/**
+ * A script and a character in it, as a line of the source: "js/chat.js:120",
+ * while that version is live; else the script's name.
+ */
+async function placeOf(site, f, c, cache) {
+  var file = splitFile(f);
+  if (!site || !file.v || !/^(js|embed)\//.test(file.path)) return file.path || String(f);
+  var copy = await liveCopy(site, file.path, file.v, cache);
+  if (!copy.same || !copy.map || !copy.code) return file.path;
+  var before = copy.code.slice(0, c).split("\n");
+  var o = originalPosition(copy.map, before.length, before[before.length - 1].length + 1);
+  return o ? o.source.replace(/^(\.\.\/)+/, "") + ":" + o.line + (o.name ? " (" + o.name + ")" : "") : file.path;
+}
+
 // ─── Run ────────────────────────────────────────────────────────────────────
 async function main() {
   var args = process.argv.slice(2);
@@ -421,11 +439,13 @@ async function main() {
   var db = require("./history/firebase").client(process.env);
   var since = Date.now() - days * 24 * 60 * 60 * 1000;
   var read = function(path) { return db.get(path, { orderBy: '"at"', startAt: String(since) }).then(function(v) { return v || {}; }); };
-  var data = await Promise.all([read("clientErrors"), read("clientVitals")]);
+  // (the rules may not know clientSlow yet: the rest is still worth its report)
+  var data = await Promise.all([read("clientErrors"), read("clientVitals"), read("clientSlow").catch(function() { return null; })]);
   var site = process.env.SITE_URL ? String(process.env.SITE_URL).replace(/\/*$/, "/") : null;
   var maps = {};
   var out = await report({
-    errors: data[0], vitals: data[1], days: days,
+    errors: data[0], vitals: data[1], slow: data[2], days: days,
+    place: function(f, c) { return placeOf(site, f, c, maps); },
     live: async function(g) {
       var where = g.path + ":" + g.l + ":" + g.c;
       if (!site || !g.v || !/^(js|embed)\//.test(g.path)) return { where: where, live: !g.v };

@@ -393,6 +393,32 @@
         "$other": { ".validate": false }
       }
     },
+    "clientSlow": {
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".indexOn": ["at"],
+      "$id": {
+        ".write": "!data.exists()",
+        ".validate": "$id.length <= 40 && newData.hasChildren(['k', 'n', 'at'])",
+        "k": { ".validate": "newData.val() == 'inp' || newData.val() == 'cls'" },
+        "n": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
+        "e": { ".validate": "newData.isString() && newData.val().length <= 80" },
+        "t": { ".validate": "newData.isString() && newData.val().length <= 20" },
+        "w": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
+        "r": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
+        "load": { ".validate": "newData.isBoolean()" },
+        "s": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 86400" },
+        "f": { ".validate": "newData.isString() && newData.val().length <= 120" },
+        "c": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10000000" },
+        "ms": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 600000" },
+        "view": { ".validate": "newData.isString() && newData.val().length <= 12" },
+        "mob": { ".validate": "newData.isBoolean()" },
+        "b": { ".validate": "newData.isString() && newData.val().length <= 60" },
+        "v": { ".validate": "newData.isString() && newData.val().length <= 20" },
+        "at": { ".validate": "newData.val() == now" },
+        "$other": { ".validate": false }
+      }
+    },
     "clientVitals": {
       ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
