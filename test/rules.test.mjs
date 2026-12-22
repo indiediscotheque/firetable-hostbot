@@ -387,7 +387,7 @@ await expect("DENIED", "read every device", eve.ref("pushSubs").once("value"));
 await expect("DENIED", "read the bot's private key", eve.ref("pushVapid").once("value"));
 await expect("DENIED", "change the public push key", eve.ref("pushKey").set(P256));
 
-console.log("-- visitors' reports (clientErrors, clientVitals: the site's js/telemetry.js)");
+console.log("-- visitors' reports (clientErrors, clientVitals, clientSlow: the site's js/telemetry.js)");
 const anon = env.unauthenticatedContext().database();
 const errRep = (x) => Object.assign({ m: "TypeError: x is undefined", f: "js/chat.js?v=0123456789", l: 1, c: 2048, st: "at a (https://example.com/js/chat.js?v=0123456789:1:2048)",
   p: "/#live", b: "Chrome 140 / Android", v: "0123456789", u: false, at: TS }, x);
@@ -395,6 +395,12 @@ const vitRep = (x) => Object.assign({ lcp: 1800, fcp: 900, ttfb: 200, inp: 120, 
 await expect("ALLOWED", "a visitor's browser reports an error", anon.ref("clientErrors").push(errRep()));
 await expect("ALLOWED", "a member's browser reports how fast the visit felt", eve.ref("clientVitals").push(vitRep()));
 await expect("ALLOWED", "a report with only what's known", anon.ref("clientVitals").push({ ttfb: 300, at: TS }));
+const slowRep = (x) => Object.assign({ k: "inp", n: 824, e: "button.d-play in #dBrowse", t: "click", w: 500, r: 200, load: true, s: 3, f: "js/app-discover.js?v=0123456789", c: 2048, ms: 180,
+  view: "discover", mob: false, b: "Chrome 140 / Windows", v: "0123456789", at: TS }, x);
+await expect("ALLOWED", "a visitor's browser says what was slow", anon.ref("clientSlow").push(slowRep()));
+await expect("DENIED", "a visitor reads what was slow", anon.ref("clientSlow").once("value"));
+await expect("DENIED", "what was slow, of 200 KB", anon.ref("clientSlow").push(slowRep({ e: big })));
+await expect("DENIED", "with an extra field", anon.ref("clientSlow").push(slowRep({ uid: "eve" })));
 await expect("DENIED", "a visitor reads the reports", anon.ref("clientErrors").once("value"));
 await expect("DENIED", "a member reads the reports", eve.ref("clientVitals").once("value"));
 await expect("ALLOWED", "a supermod reads the reports", db("boss").ref("clientErrors").once("value"));
