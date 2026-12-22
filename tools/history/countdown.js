@@ -108,9 +108,10 @@ async function fetchListeners(db, apiKey, list, log) {
   return function(c) { var h = have.get(c.s); return h ? h.n : null; };
 }
 
-/** The row the bot gets for each song. */
+/** The row the bot gets for each song. url: its page in the room's Last.fm profile (lfm-links.js), when it has one. */
 function rowOf(c) {
   return {
+    url: c.url || null,
     s: c.s, a: c.a, t: c.t, type: c.type, cid: c.cid, alts: c.alts, djs: c.djs, years: c.years, y0: c.y0, y1: c.y1,
     plays: c.plays, yd: c.yd, fd: c.fd, fa: c.fa, lfm: c.lfm, score: Math.round(c.score * 10) / 10, why: c.why
   };
@@ -170,6 +171,9 @@ async function publishRank(db, env, opts, log) {
   }
   log("countdown: " + ranked.length + " songs ranked from " + scores.size.toLocaleString("en-US") + (ranked.length ? "; number one today: " + ranked[0].a + " - " + ranked[0].t : ""));
   if (!opts.write) return ranked;
+  var pages = require("./lfm-links").songPages(db, env.LASTFM_USERNAME, ranked.map(function(r) { return r.track; }));
+  ranked.forEach(function(r) { r.url = pages.get(r.track) || null; });
+  log("countdown: " + pages.size + " of them have a page in the room's Last.fm profile, linked in chat");
   var c = opts.client || require("./firebase").client(env);
   await c.update({ countdownRank: { at: now, year: year, tz: tz, rows: ranked.map(rowOf) } });
   log("countdown: saved for the bot (countdownRank)");
