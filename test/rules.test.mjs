@@ -645,7 +645,8 @@ await expect("ALLOWED", "a visitor reads it", visitor.ref("discover/caps/spotify
 console.log("-- reading: one record or the site's queries, never a whole collection");
 await env.withSecurityRulesDisabled((ctx) => ctx.database().ref().update({
   "globalTracks/1abc": { artist: "A", title: "T", song: "s1" }, "globalSongs/s1": { plays: 3 }, "globalWorks/w1": { versions: 1 },
-  "globalTrackRaws/1abc": { a: "A" }, "globalSongKeys/k1": "s1", "globalWorkKeys/k1": "w1",
+  "globalTrackRaws/1abc": { a: "A" }, "globalArtists/a1": { name: "A" },
+  "releaseInfo/s1": { y: 2007 }, "artistInfo/abba": { cc: "SE" }, "globalSongKeys/k1": "s1", "globalWorkKeys/k1": "w1",
   "bpm/1_abc": { bpm: 120 }, "bpm/1_def": { bpm: 90 },
   "users/dj1": { username: "dj1", status: true },
   "discover/new": { tracks: [] }, "discover/lib/djs": { chris: { name: "Chris" } }, "discover/lib/artist/abba": { name: "ABBA" },
@@ -662,6 +663,12 @@ const reads = [
   ["DENIED", "all of globalSongs", (d) => d.ref("globalSongs").once("value")],
   ["DENIED", "all of globalWorks", (d) => d.ref("globalWorks").once("value")],
   ["DENIED", "all of globalTrackRaws", (d) => d.ref("globalTrackRaws").once("value")],
+  ["DENIED", "all of globalArtists", (d) => d.ref("globalArtists").once("value")],
+  ["ALLOWED", "a song's release", (d) => d.ref("releaseInfo/s1").once("value")],
+  ["DENIED", "every song's release", (d) => d.ref("releaseInfo").once("value")],
+  ["DENIED", "a stretch of them", (d) => d.ref("releaseInfo").orderByKey().startAt("u").endAt("u\uf8ff").once("value")],
+  ["ALLOWED", "an artist's country", (d) => d.ref("artistInfo/abba").once("value")],
+  ["DENIED", "every artist's country", (d) => d.ref("artistInfo").once("value")],
   ["DENIED", "all of globalSongKeys", (d) => d.ref("globalSongKeys").once("value")],
   ["ALLOWED", "the most played songs", (d) => d.ref("globalSongs").orderByChild("plays").limitToLast(40).once("value")],
   ["DENIED", "every song, by plays", (d) => d.ref("globalSongs").orderByChild("plays").once("value")],
@@ -701,7 +708,7 @@ for (const [want, label, read] of reads) {
   await expect(want, "visitor: " + label, read(guest));
   await expect(want, "member: " + label, read(eve));
 }
-for (const path of ["globalTracks", "globalSongs", "globalWorks", "nameClaim", "bpm", "cards", "users", "discover", "discover/lib/artist", "discover/play"]) {
+for (const path of ["globalTracks", "globalSongs", "globalWorks", "globalArtists", "releaseInfo", "artistInfo", "nameClaim", "bpm", "cards", "users", "discover", "discover/lib/artist", "discover/play"]) {
   await expect("ALLOWED", "bot: all of " + path, db("bot").ref(path).once("value"));
 }
 

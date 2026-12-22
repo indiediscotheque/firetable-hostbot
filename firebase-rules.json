@@ -471,9 +471,10 @@
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
     },
     "releaseInfo": {
-      ".read": true,
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       "$track": {
+        ".read": true,
         "fix": {
           ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true || root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true",
           "y": { ".validate": "newData.isNumber() && newData.val() >= 1900 && newData.val() <= 2100" },
@@ -487,9 +488,10 @@
       }
     },
     "artistInfo": {
-      ".read": true,
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
       "$artist": {
+        ".read": true,
         "fix": {
           ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true || root.child('users/' + auth.uid + '/mod').val() == true || root.child('users/' + auth.uid + '/supermod').val() == true",
           ".validate": "newData.hasChild('cc')",
@@ -513,8 +515,9 @@
       ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
     },
     "globalArtists": {
-      ".read": true,
-      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true"
+      ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      ".write": "root.child('users/' + auth.uid + '/hostbot').val() == true",
+      "$artist": { ".read": true }
     },
     "globalTracks": {
       ".read": "root.child('users/' + auth.uid + '/hostbot').val() == true",
