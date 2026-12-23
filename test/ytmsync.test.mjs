@@ -172,23 +172,56 @@ test("when YouTube can't answer, nothing changes", async () => {
 
 // ------------------------------- more free ways to find audio tracks
 
-test("the bot's list is held between syncs (one listener, from the first sync on, never just for finding it at start), unless YTMUSIC_KEEP_LIST=false", async () => {
+test("saving the shuffled list isn't sent back: one read a sync, then one write with nobody listening; what changes meanwhile is kept", async () => {
   for (const keepList of [true, false]) {
-    const { db } = setup();
-    const listens = [];
+    const { db, keys } = setup();
+    const LIST = "playlists/" + BOT + "/ytm1/list";
+    const listening = new Set();
+    let downloads = 0; // times the whole list is sent
+    const writes = [];
     const realRef = db.ref;
-    db.ref = (p) => Object.assign(realRef(p), {
-      on: (ev, fn) => { listens.push(p + ":" + ev); return fn; },
-      off: () => { listens.push(p + ":off"); }
+    const tell = () => listening.forEach((fn) => realRef(LIST).once("value").then(fn));
+    db.ref = (p) => Object.assign(realRef(p), p !== LIST ? {} : {
+      on: (ev, fn) => { listening.add(fn); downloads++; tell(); return fn; },
+      off: (ev, fn) => { listening.delete(fn); },
+      once: async () => { if (!listening.size) downloads++; return realRef(p).once("value"); },
+      transaction: () => assert.fail("a transaction sends the whole list back twice"),
+      update: async (v) => {
+        writes.push({ n: Object.keys(v).length, sentBack: listening.size > 0 });
+        for (const k of Object.keys(v)) await realRef(p + "/" + k).set(v[k]);
+        tell();
+      }
     });
+    let meanwhile = null;
     const made = ytmsync.createSync({ db, botid: () => BOT, shallowKeys: async (p) => Object.keys(db.get(p) || {}), keepList,
-      videos: async () => ({}), playlist: async () => ({ tracks: [] }), search: async () => ({ songs: [], any: 0 }), sources: [], delayMs: 0, now: () => T0 });
+      videos: async (ids) => { if (meanwhile) await meanwhile(); return Object.fromEntries(ids.map((id) => [id, VIDEO(200, "X - Topic", id)])); },
+      playlist: async () => ({ tracks: [] }), search: async () => ({ songs: [], any: 0 }), sources: [], delayMs: 0, now: () => T0, random: () => 0.3 });
     // finding the list at start (app.js's first look) downloads nothing
     await made.findList();
-    assert.deepEqual(listens, [], "finding the list puts no listener on it");
-    // two days' syncs
-    await made.run();
-    await made.run();
-    assert.deepEqual(listens, keepList ? ["playlists/" + BOT + "/ytm1/list:value"] : [], keepList ? "one listener, kept" : "none: read each day");
+    assert.equal(downloads, 0, "finding the list doesn't read it");
+    // while it works, the bot plays a track (it moves to the end) and flags another
+    const played = pushKey(T0);
+    meanwhile = async () => {
+      meanwhile = null;
+      const tr = db.get(LIST + "/" + keys.e);
+      await realRef(LIST + "/" + keys.e).set(null);
+      await realRef(LIST + "/" + played).set(tr);
+      await realRef(LIST + "/" + keys.b).set({ ...db.get(LIST + "/" + keys.b), flagged: { date: 2, code: 11 } });
+      tell();
+    };
+    const before = Object.values(db.get(LIST)).map((x) => x.cid).sort();
+    const s = await made.run();
+    assert.equal(s.failed, undefined, s.stopped);
+    assert.equal(downloads, 1, "read once, and not again to save it");
+    assert.equal(writes.length, 1);
+    assert.equal(writes[0].sentBack, false, "the shuffled list is written with nobody listening");
+    const after = Object.values(db.get(LIST));
+    assert.ok(after.every((x) => before.includes(x.cid)) && after.filter((x) => x.cid === "lose0000001").length === 1, "the track played meanwhile is there once");
+    assert.equal(after.find((x) => x.cid === "offtheme001").flagged.code, 11, "the flag set meanwhile stays");
+    // a catch-up that changes nothing keeps following the list: the next one reads nothing
+    await made.run({ shuffle: false });
+    const then = downloads;
+    await made.run({ shuffle: false });
+    assert.equal(downloads - then, keepList ? 0 : 1, keepList ? "followed since the last one" : "let go of after each sync");
   }
 });
