@@ -10,6 +10,8 @@
 //   - what was behind the slow answers and the layout shifts (tools/site-slow.js)
 //   - what browsers older than the site supports ran into, apart: theirs to
 //     update, not the site's to fix
+//   - a script cut short on its way (it can't be read there, and can here):
+//     the visitor's connection, as one that didn't load at all
 // Prints Markdown (and writes it to the GitHub job summary). Exits 1 when the
 // site needs a look: an error in a script that's still live, one that keeps
 // arriving after its script was replaced (pages older than the script are
@@ -24,6 +26,7 @@
 "use strict";
 var crypto = require("crypto");
 var fs = require("fs");
+var vm = require("vm");
 var slowRows = require("./site-slow").slowRows;
 
 var VITALS = {
@@ -252,6 +255,14 @@ var NOT_OURS = /ResizeObserver loop/i;
 // what the site says when one of its own scripts didn't load (js/telemetry.js):
 // the visitor's connection or the host, not the code, unless it's most visits
 var DIDNT_LOAD = "A script didn't load";
+/**
+ * Can this script be read? A "SyntaxError" in one that can, and is the very
+ * copy that's live, is a download cut short: the browser had half of it
+ * (December 29, 2026: a crawler that left pages mid-load, taken for a broken deploy).
+ */
+function readable(code) {
+  try { new vm.Script(code); return true; } catch (e) { return false; }
+}
 // what it puts before an error from a browser older than it supports
 // (tools/minify.mjs in firetable-user: Safari 15.4 and its day's Chrome and
 // Firefox), which can't read its scripts: the browser's to update
@@ -346,6 +357,7 @@ async function errorRows(groups, d, problems, unchecked) {
     var unloaded = g.m === DIDNT_LOAD;
     var at = unloaded ? { where: g.path, live: g.count >= MIN_VISITS } : await d.live(g);
     if (at.unread) unchecked.push(g.count + "× " + g.m);
+    if (at.cut) unloaded = true; // the connection's, as one that didn't load at all
     if (at.live) problems.push(g.count + "× " + g.m + (unloaded ? ": " + g.path : at.arriving ? " (" + at.arriving + "× since its script was replaced: are pages older than the script being served?)" : ""));
     lines.push("| " + g.count + " | " + esc(g.m).slice(0, 160) + " | " + esc(at.where) + " | " + (unloaded ? (at.live ? "**on " + g.count + " visits**" : "the connection, " + g.count + "×") : at.unread ? "**couldn't check**: the site didn't answer" : at.arriving ? "**replaced, yet " + at.arriving + "× since**: pages older than the script?" : at.live ? "**yes**" : "no, since replaced" + (at.arrived ? " (" + at.arrived + "× came after it was, from pages older than the script; stopped " + day(g.last) + ")" : "")) + " | " +
       day(g.last) + " | " + esc(top(g.browsers, 3)) + " | " + esc(top(g.pages, 3)) + " |");
@@ -385,9 +397,9 @@ function vitalRows(vit, problems) {
 
 /**
  * The report and whether the site needs a look.
- * @param {{errors: Object, vitals: Object, slow?: Object|null, place?: function(string, number): Promise<string>, days: number, live: function(Object): Promise<{where: string, live: boolean, arriving?: number, arrived?: number, unread?: boolean}>}} d
+ * @param {{errors: Object, vitals: Object, slow?: Object|null, place?: function(string, number): Promise<string>, days: number, live: function(Object): Promise<{where: string, live: boolean, cut?: boolean, arriving?: number, arrived?: number, unread?: boolean}>}} d
  *   live(group): where in the source, whether that script is still the live
- *   one, (replaced, yet still arriving) how many reports since, arrived when
+ *   one, cut when the visitor only got half of it, (replaced, yet still arriving) how many reports since, arrived when
  *   those have stopped, and unread when the site gave no answer
  */
 async function report(d) {
@@ -456,6 +468,7 @@ async function main() {
         var since = arrivingSince(g, copy.modified, Date.now());
         return { where: where, live: since.going, arriving: since.going ? since.n : 0, arrived: since.n };
       }
+      if (/\bSyntaxError\b/.test(g.m) && copy.code && readable(copy.code)) return { where: g.path, live: g.count >= MIN_VISITS, cut: true };
       var o = copy.map ? originalPosition(copy.map, g.l, g.c) : null;
       return { where: o ? o.source.replace(/^(\.\.\/)+/, "") + ":" + o.line + (o.name ? " (" + o.name + ")" : "") : where, live: true };
     }
