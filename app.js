@@ -1092,7 +1092,7 @@ var swapper = function() {
     swapperInstance = swaps.createSwapper({
       db: firebase.database(),
       shallowKeys: shallowKeys,
-      flagged: flaggedTracks,
+      flagged: flaggedTracks, wholeCopy: diskCopy("swap-lists"),
       search: ytmusic.searchSongs,
       webSearch: ytmusic.webSearch,
       playlistSearch: ytmusic.webPlaylists,
