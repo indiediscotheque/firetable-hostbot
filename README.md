@@ -95,7 +95,7 @@ A healthy start logs the bot's user id, the DJ/waitlist state, then `Listening n
 `bash scripts/auto-update.sh --install` (once) makes the server check GitHub every 5 minutes. When `master` has new commits it pulls them, runs `npm ci` if `package.json` or `package-lock.json` changed (the exact versions the code was tested with), checks `app.js` and every dependency load, restarts the bot, and watches it for a minute. If a check or the install fails, or the restarted bot keeps crashing, it puts the old code back (restarting the bot on it if needed) and skips that version until a newer commit lands. Nothing runs when nothing changed.
 - what it did: `cat ~/firetable-hostbot/auto-update.log`
 - update right now: `bash ~/firetable-hostbot/scripts/auto-update.sh`
-- **the year-end countdown:** an update that would restart the bot waits from December 30 until 2 in the morning on January 1 (the countdown's time zone), then goes in by itself. A fix that can't wait: `bash ~/firetable-hostbot/scripts/auto-update.sh --now`
+- **the year-end countdown:** an update that would restart the bot waits on December 31, the day of the countdown, until 2 that night (the countdown's time zone), then goes in by itself. A fix that can't wait: `bash ~/firetable-hostbot/scripts/auto-update.sh --now`
 - turn it off: `bash ~/firetable-hostbot/scripts/auto-update.sh --uninstall`
 - it pauses (and says so in the log) while you're on another branch or a rolled-back version, or if files in the folder were edited by hand. `.env` edits are fine.
 - whatever lands on `master` runs on the server within 5 minutes, so protect the branch on GitHub: Settings → Branches → add a rule for `master` that requires a pull request.

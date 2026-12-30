@@ -16,8 +16,9 @@
 # the room's master branch takes many such merges a day.
 #
 # The year-end countdown (lib/countdown.js) plays once a year, so an update
-# that would restart the bot waits from December 30 until 2 in the morning on
-# January 1, in the countdown's time zone. A fix that can't wait: --now.
+# that would restart the bot waits on December 31, the day of it, until 2
+# that night, in the countdown's time zone (the site's publishing waits then
+# too). A fix that can't wait: --now.
 #
 # Set up once on the server:   bash scripts/auto-update.sh --install
 # Turn off:                     bash scripts/auto-update.sh --uninstall
@@ -164,8 +165,8 @@ runtime_changed() {
   git diff --name-only "$1" "$2" | grep -vqE '^(test/|\.github/|scripts/|[^/]*\.md$|firebase-rules\.json$|firebase\.json$|eslint\.config\.mjs$|jsconfig\.json$|\.gitignore$)'
 }
 
-# Is it the year-end countdown, or the day before it? December 30 to January 1
-# at 2:00 (number one starts at midnight and plays to its end), in the zone the
+# Is it the day of the year-end countdown? December 31, until 2:00 that night
+# (number one starts at midnight and plays to its end), in the zone the
 # bot counts it in (lib/countdown-plan.js zoneOf). Not with COUNTDOWN off.
 # AUTO_UPDATE_TIME (seconds since 1970) stands in for the clock in the tests.
 countdown_on() {
@@ -176,7 +177,7 @@ countdown_on() {
     [ -n "$zone" ] && [ -f "/usr/share/zoneinfo/$zone" ] && break
   done
   when="$(TZ="$zone" date -d "@${AUTO_UPDATE_TIME:-$(date +%s)}" +%m%d%H)"
-  case "$when" in 1230*|1231*|010100|010101) return 0 ;; esac
+  case "$when" in 1231*|010100|010101) return 0 ;; esac
   return 1
 }
 

@@ -83,11 +83,14 @@ check "a change it loads restarts it" '[ "$(on)" = "a lib change" ] && [ "$(cat 
 
 echo "== the year-end countdown"
 at() { CLOCK="$(date -d "$1" +%s)"; }
+echo "// the day before" >> "$T/dev/lib/text.js"; push "a lib change the day before"
+at '2026-12-31T04:30:00Z'; run # 23:30 on December 30 in Detroit
+check "the day before it, updates go in as on any day" '[ "$(on)" = "a lib change the day before" ]'
 before="$(cat "$T/pm2state")"
 echo "// on the night" >> "$T/dev/lib/text.js"; push "a lib change on the night"
-at '2026-12-30T05:30:00Z'; run # 0:30 on December 30 in Detroit
+at '2026-12-31T05:30:00Z'; run # 0:30 on December 31 in Detroit
 at '2027-01-01T06:30:00Z'; run # 1:30 on January 1: number one may still be playing
-check "an update that would restart the bot waits" '[ "$(on)" = "a lib change" ] && [ "$(cat "$T/pm2state")" = "$before" ] && [ "$(grep -c "countdown is on" "$T/app/auto-update.log")" = 1 ]'
+check "an update that would restart the bot waits" '[ "$(on)" = "a lib change the day before" ] && [ "$(cat "$T/pm2state")" = "$before" ] && [ "$(grep -c "countdown is on" "$T/app/auto-update.log")" = 1 ]'
 run --now
 check "--now puts it in anyway" '[ "$(on)" = "a lib change on the night" ] && [ "$(cat "$T/pm2state")" != "$before" ]'
 echo "// after it" >> "$T/dev/lib/text.js"; push "a lib change after it"
@@ -95,7 +98,7 @@ at '2027-01-01T07:00:00Z'; run # 2:00
 check "and by itself once it's over" '[ "$(on)" = "a lib change after it" ]'
 echo "// elsewhere" >> "$T/dev/lib/text.js"; push "a zone of its own"
 printf 'TZ="America/Detroit"\nCOUNTDOWN_TZ="Europe/Berlin" # its midnight\n' > "$T/app/.env"
-at '2026-12-29T23:30:00Z'; run # 0:30 on December 30 in Berlin, still the 29th in Detroit
+at '2026-12-30T23:30:00Z'; run # 0:30 on December 31 in Berlin, still the 30th in Detroit
 check "in the countdown's own time zone" '[ "$(on)" = "a lib change after it" ]'
 printf 'COUNTDOWN=false\n' > "$T/app/.env"
 at '2026-12-31T20:00:00Z'; run
