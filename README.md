@@ -19,6 +19,7 @@ Needs Node.js 22 or newer (`node -v`); on an older one the bot stops at startup 
 | `YOUTUBE_KEY` | Google Cloud API key with YouTube Data API v3 enabled |
 | `SOUNDCLOUD_KEY` | SoundCloud web client id, for checking SoundCloud tracks (see [soundcloud](#soundcloud); keep it as is) |
 | `SOUNDCLOUD_CLIENT_ID` / `SOUNDCLOUD_CLIENT_SECRET` | optional, leave unset: a registered SoundCloud app, to use SoundCloud's official API instead (see [soundcloud](#soundcloud)) |
+| `AI_LABEL_CHECK` | skip and flag YouTube videos that YouTube labels as made with AI, on unless set to `false` (see [tracks that can't play here](#tracks-that-cant-play-here)) |
 | `AUTODJ` | autopilot DJ, on unless set to `false` |
 | `CARD_DROPS` | automatic cards (surprise, hot-streak, milestone and anniversary cards), lost cards turning up and the Card of the Week, on unless set to `false` (see [trading cards](#trading-cards)) |
 | `TRACKBROKEN_MESSAGES` | `true` to tell a DJ in chat when their song is broken or blocked (off by default) |
@@ -167,7 +168,7 @@ YouTube is checked with one direct call to the YouTube Data API (`videos.list`, 
 - `!fixtags artist - title` (mods): correct the playing song's tags (only the first " - " splits artist from title).
 - a mod's tag fix (`!fixtags` or the site's tag editor) goes on every other copy of the old tags, unless it named another version or another song; when it respells an artist (`POOLSIDE` → `Poolside`), every song naming them follows, featured artists and remixers too (`lib/retag.js`). The mod is told what else changed.
 - `!suggest <theme>`: start a theme vote (pings @everyone). One vote at a time, up to 80 characters, and one suggestion per person every 15 minutes (mods are exempt).
-- `!flagplay <play id> <reason>` (mods): flag a play from Recent in the DJ's queue and all of their playlists. Reasons: `broken`, `quality`, `offtheme`.
+- `!flagplay <play id> <reason>` (mods): flag a play from Recent in the DJ's queue and all of their playlists. Reasons: `broken`, `quality`, `offtheme`, `ai`.
 - `!bpm`: say the playing song's tempo. The DJ or a mod can set it with `!bpm 128`.
 - `!autodj`: say what the autopilot DJ is doing; mods can add `auto` to end an `!upbot` / `!downbot` override (see below).
 - `!plays` / `!firstplay`: how many times the playing song has been played, every version included, and when and by whom it was first and last played (see [play history](#play-history)).
@@ -272,6 +273,7 @@ A song the room played in the last 4 hours (`REPEAT_HOURS`) doesn't play again y
 ## tracks that can't play here
 Before a track plays, the bot checks it with the same rules (and flag codes) as the site's playlist checker (`lib/checks.js`). It flags the track, moves it to the bottom of the DJ's list and plays their next one when it is:
 - YouTube: gone or private (2), blocked in the US (3), not allowed to be embedded on other sites (6), age restricted (7), or a premiere that hasn't started (5)
+- YouTube's own AI label, "Made with AI" under "How this content was made" (11, `lib/ai-label.js`), set by the uploader or by YouTube. The YouTube Data API doesn't report it, so the bot asks what the watch page asks (no key or quota, half a kilobyte a song). If YouTube doesn't answer within 5 seconds, the song plays and the log says so (`ai label: …`). It gets no swap suggestion, the site's playlist checker leaves the flag alone, and it covers the bot's own sets and the year-end countdown too. `AI_LABEL_CHECK=false` turns it off. YouTube may leave the label out for some servers: `node tools/ai-label.js <video>` on the bot's server, with a video that shows the label, says what it's told.
 - SoundCloud: gone (4), blocked, private or not streamable (5), or only a 30-second preview (SoundCloud Go+ snippets; 5). Previews never play.
 
 When YouTube or SoundCloud can't be reached it flags nothing (see the README's soundcloud and troubleshooting notes).
@@ -280,7 +282,7 @@ Flagged tracks can stay anywhere in a list (many DJs keep them at the top). The 
 
 ## swap suggestions
 Every night at 4 a.m. (`SWAP_HOUR`, in `TZ`) the bot looks for a working copy of each broken track in people's playlists and saves it with the track; the site shows a ⇄ button on it, and a **Swap all** bar over the list. Nothing in a playlist changes until its owner swaps (and Undo puts it back).
-- **Which tracks:** flagged as gone, private, blocked, not embeddable, age restricted, broken or low audio quality (codes 1–9; not off-theme). YouTube and SoundCloud tracks alike.
+- **Which tracks:** flagged as gone, private, blocked, not embeddable, age restricted, broken or low audio quality (codes 1–9; not off-theme or AI). YouTube and SoundCloud tracks alike.
 - **What counts as a match:** the title, the artists (featured artists may sit in either field) and the version must match: a remix never stands in for the original, live never for studio. A known length must be within 15% (30% for videos, which have intros). Each match is checked with the same rules the bot uses before every song (`lib/checks.js`), so a swapped track plays, and checked to be the right kind (below).
 - **Playlist formats** (set on the site, saved in `playlistPrefs/<uid>/format/<listID>`, `0` being the built-in list):
   - **YouTube Music, or not set:** YouTube Music's audio tracks only ("Art Tracks": uploaded by an "Artist - Topic" channel, or described "Provided to YouTube by …" / "Auto-generated by YouTube", for artists whose Topic channel was merged into their own). Music videos, "Official Audio" uploads and fan uploads are never suggested.
@@ -597,6 +599,7 @@ Chat messages are saved together with their chat feed entry in one write. Older 
 | `lib/away.js` | away DJs: the "are you there?" for DJs who left, the bus a while later, and "welcome back" |
 | `lib/say.js` | what the bot says: `talk` (chat, in one write) and `notify` (a notice and a push for one person), each falling back while the rules don't allow it yet |
 | `lib/prune.js` | housekeeping: notices over a day old, visitors' reports over two weeks, and the chat down to its latest 20 messages |
+| `lib/ai-label.js` | whether YouTube labels a video as made with AI |
 | `lib/flagged.js` | a list's flagged tracks for the swap search, through the `flagged/date` index (refusing without it) |
 | `lib/playlist-memo.js` | YouTube Music playlists read at most once in 3 hours, for the swap search, the YOUTUBE MUSIC sync and Discover |
 | `lib/disk-copy.js` | copies on disk (`CACHE_DIR`) of what a restart would otherwise download again |

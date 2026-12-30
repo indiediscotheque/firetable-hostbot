@@ -43,6 +43,16 @@ function youtube(id) {
   return json(200, video("https://img.example/x.jpg"), YT_DELAY);
 }
 
+// YouTube's "How this content was made" (lib/ai-label.js): "ailabel" ids are
+// made with AI, "aidubbed" ones only dubbed, and "aihang" ones never answer
+function aiLabel(id) {
+  if (/^aihang/.test(id)) return new Promise(() => {});
+  const made = /^ai(label|dubbed)/.exec(id);
+  const items = [{ videoDescriptionHeaderRenderer: { title: { runs: [{ text: id }] } } }].concat(made ? [{ howThisWasMadeSectionViewModel: {
+    bodyHeader: { content: made[1] === "label" ? "Made with AI" : "Auto-dubbed" } } }] : []);
+  return json(200, { engagementPanels: [{ engagementPanelSectionListRenderer: { content: { structuredDescriptionContentRenderer: { items } } } }] });
+}
+
 const scTrack = (extra) => Object.assign({ id: 1, duration: 120000, title: "SC - Song", user: { username: "u" }, created_at: "2020-01-01", permalink_url: "https://soundcloud.com/u/s", artwork_url: null }, extra);
 let scTokens = 0;
 function soundcloud(url, init) {
@@ -151,6 +161,7 @@ global.fetch = function (input, init) {
     return params.get("maxResults") ? youtubeBatch(params.get("id").split(",")) : youtube(params.get("id"));
   }
   if (host === "music.youtube.com") return ytmusic(url, init);
+  if (host === "www.youtube.com" && /\/next/.test(url)) return aiLabel(JSON.parse(init.body).videoId);
   if (/soundcloud\.com$/.test(host)) return soundcloud(url, init);
   if (host === "img.example") {
     return Promise.resolve(/bad/.test(url)

@@ -677,7 +677,7 @@ var startSong = function(noPrevPlay) {
           } else {
             lookupWorked("YouTube");
             // gone, private, not embeddable, blocked here, age restricted or
-            // a premiere that hasn't started: flag it and play the next one
+            // a premiere that hasn't started, or labeled as AI: flag it and play the next one
             var ytProblem = checks.youtubeProblem(result.items[0]);
             if (ytProblem) {
               flagAndRetry(listRef, nextSongkey, data[nextSongkey], ytProblem,
@@ -974,14 +974,6 @@ var BPM_MIN = bpmLib.BPM_MIN, BPM_MAX = bpmLib.BPM_MAX, bpmKey = bpmLib.bpmKey;
 var tempo = bpmLib.createTempo({ db: function() { return firebase.database(); }, song: function() { return song; } });
 var setSongBpm = tempo.setSongBpm;
 tempo.watch();
-
-// !flag / !flagplay reasons
-var flagCodeFor = function(reason) {
-  if (reason == "broken" || reason == "8") return 8;
-  if (reason == "bitrate" || reason == "quality" || reason == "incomplete" || reason == "9") return 9;
-  if (reason == "offtheme" || reason == "10") return 10;
-  return false;
-};
 
 // Flag a track in all of a DJ's lists (default queue and every playlist).
 // Resolves with how many copies were flagged.
@@ -1508,7 +1500,7 @@ var room = {
   get genrePlaylistsOn() { return genrePlaylistsOn; },
   get genrePlaylists() { return genrePlaylists; },
   get flagTrackForDJ() { return flagTrackForDJ; },
-  get flagCodeFor() { return flagCodeFor; },
+  get flagCodeFor() { return checks.flagCodeFor; },
   get fileMentions() { return mentions.file; },
   get chatCounts() { return chatCounts; },
   get bpmKey() { return bpmKey; },
