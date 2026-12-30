@@ -351,7 +351,7 @@ const say = (room, from, txt) => {
 test("commands: every one belongs to one group and is a function", () => {
   const names = commandGroups.flatMap((g) => Object.keys(g));
   assert.equal(new Set(names).size, names.length, "no command in two groups");
-  assert.equal(names.length, 72);
+  assert.equal(names.length, 74);
   for (const g of commandGroups) for (const [name, fn] of Object.entries(g)) assert.equal(typeof fn, "function", "!" + name);
   for (const n of ["addme", "removeme", "skip", "theme", "suggest", "flag", "bpm", "fixtags", "grab", "dance", "ytsync", "swaps", "links", "countdown"]) assert.ok(names.includes(n), "!" + n);
 });
