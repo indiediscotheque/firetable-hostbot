@@ -370,6 +370,18 @@ const scenarios = {
     await healthy(p);
     return p;
   },
+  async ai_label() {
+    // the label skips a song, and a label lookup that never answers doesn't stop the room
+    await put("/", base({ queues: { dj1: { k1: yt("ailabel1"), k2: yt("aihang1") }, dj2: { s1: yt("aidubbed1") } } }));
+    const p = startBot("ai_label");
+    await waitFor(p, "ai label: couldn't ask YouTube");
+    await sleep(1500);
+    const st = await get("/");
+    check(JSON.stringify(flags(st.queues.dj1)) === '["ailabel1:11"]', "made with AI: flagged (code 11), nothing else is: " + JSON.stringify(flags(st.queues.dj1)));
+    check(st.songToPlay.cid === "aihang1", "no answer about the label: the song plays (" + st.songToPlay.cid + ")");
+    await healthy(p);
+    return p;
+  },
   async lookup_never_answers() {
     await put("/", base({ queues: { dj1: { k1: yt("hang1") }, dj2: { s1: sc("sc1") } } }));
     const p = startBot("hang");
